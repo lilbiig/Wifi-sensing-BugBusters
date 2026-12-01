@@ -11,6 +11,13 @@ Zapis:
     data/<sesja>/session.json   (parametry + KOPIA layout.json — geometria w chwili nagrania)
 
 Uruchamiaj przez:  ./esp.sh record   (albo ./esp.sh record -- --duration 20 --person ania)
+
+Tryb strumieniowy (--stream, albo ./esp.sh stream): ciągłe czytanie bez etykiet, powtórzeń i plików.
+Każdy pakiet idzie od razu jako JEDNA linia CSV (te same kolumny co w plikach, bez nagłówka)
+w osobnym datagramie UDP — każdy odbiornik na swój port:
+    RX1 -> 127.0.0.1:5001, RX2 -> 127.0.0.1:5002, ...   (--stream-port, --stream-ports, --stream-host)
+Odbiór po drugiej stronie: tools/stream_reader.py (CSV z nagłówkiem na stdout/do pliku) albo własny
+socket UDP. Nagrywanie nigdy nie czeka na odbiorcę — gdy nikt nie słucha, pakiety po prostu przepadają.
 """
 import argparse
 import copy
@@ -25,7 +32,8 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from audio import Audio  # noqa: E402
 from csi_common import (CSI_HEADER, MultiReader, default_layout_path, line_mac, line_rssi,  # noqa: E402
-                        link_id, links, load_layout, mac_map, parse_amp, resolve_receivers, survey)
+                        link_id, links, load_layout, mac_map, parse_amp, receivers, resolve_receivers,
+                        survey)
 
 B, G, Y, R, C, N = ("\033[1m", "\033[32m", "\033[33m", "\033[31m", "\033[36m", "\033[0m") \
     if sys.stdout.isatty() else ("",) * 6
@@ -156,6 +164,75 @@ def counts(sess_dir, person):
     return c
 
 
+# ---------------------------------------------------------------- strumień UDP
+def stream_ports(args, rx_ids):
+    """{rx_id: port}: --stream-ports RX1=5001,RX2=5002 albo kolejne od --stream-port."""
+    out = {rx: args.stream_port + i for i, rx in enumerate(rx_ids)}
+    for item in filter(None, (args.stream_ports or "").split(",")):
+        try:
+            rx, p = item.split("=", 1)
+            out[rx.strip()] = int(p)
+        except ValueError:
+            sys.exit(f"Złe --stream-ports '{item}' (np. RX1=5001,RX2=5002)")
+    if len(set(out.values())) != len(out):
+        sys.exit(f"Dwa odbiorniki na tym samym porcie: {out}")
+    return out
+
+
+def stream(args, lay):
+    import socket
+    cli = dict(x.split("=", 1) for x in args.rx)
+    port_map = resolve_receivers(lay, cli, identify=not args.no_identify)
+    reader = MultiReader(port_map, args.baud)
+    macs = mac_map(lay)
+    # kolejność portów wg layout.json (RX1 -> 5001, RX2 -> 5002), niezależnie od kolejności wykrycia płytek
+    order = [n["id"] for n in receivers(lay) if n["id"] in port_map]
+    targets = stream_ports(args, order + [r for r in port_map if r not in order])
+    print("Sprawdzam nadajniki (2 s)…")
+    time.sleep(0.5)
+    for (rx, mac), r in sorted(survey(reader, 2.0).items(), key=lambda x: -x[1]):
+        print(f"  {rx} ← {mac} ({macs.get(mac, '?? nieznany')}): {r:.0f} pkt/s")
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    label, person = args.stream_label, args.person or "-"
+    print(f"\n{B}Strumień CSV przez UDP{N} (Ctrl+C kończy):")
+    for rx, port in targets.items():
+        print(f"  {rx} ({port_map[rx]})  →  udp://{args.stream_host}:{port}")
+    print(f"  kolumny: pc_time,label,person,rep,rx,link,{CSI_HEADER}")
+    print(f"  odbiór:  .venv/bin/python tools/stream_reader.py --port {next(iter(targets.values()))}\n")
+    sent = {rx: 0 for rx in targets}
+    sec = {rx: 0 for rx in targets}
+    errors = 0
+    t_sec = time.time()
+    try:
+        while True:
+            if reader.errors:
+                raise RuntimeError(f"Błąd portu: {reader.errors}")
+            batch = reader.get_all()
+            if not batch:
+                time.sleep(0.005)
+            for t, rx, line in batch:
+                lk = link_id(macs, line_mac(line), rx)
+                row = f"{t:.6f},{label},{person},0,{rx},{lk},{line}"
+                try:
+                    sock.sendto(row.encode("ascii", errors="replace"), (args.stream_host, targets[rx]))
+                    sent[rx] += 1; sec[rx] += 1
+                except OSError:
+                    errors += 1  # np. chwilowo pełny bufor — nie zatrzymujemy nagrywania
+            now = time.time()
+            if now - t_sec >= 1:
+                parts = [f"{rx}→:{targets[rx]} {sec[rx] / (now - t_sec):3.0f}/s" for rx in targets]
+                print(f"\r  {B}● LIVE{N}  " + "   ".join(parts) + f"   wysłano: {sum(sent.values())}"
+                      + (f"  {R}błędy: {errors}{N}" if errors else "") + "   ", end="", flush=True)
+                sec = {rx: 0 for rx in targets}
+                t_sec = now
+    except KeyboardInterrupt:
+        pass
+    finally:
+        reader.stop()
+        sock.close()
+        print(f"\nKoniec strumienia. Wysłano: " + ", ".join(f"{rx}={n}" for rx, n in sent.items()))
+
+
 # ---------------------------------------------------------------- main
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -174,9 +251,17 @@ def main():
     ap.add_argument("--min-rate", type=float, default=10)
     ap.add_argument("--no-identify", action="store_true", help="nie rozpoznawaj portów po MAC (bez resetu płytek)")
     ap.add_argument("--no-sound", action="store_true")
+    g = ap.add_argument_group("tryb strumieniowy (UDP, bez plików)")
+    g.add_argument("--stream", action="store_true", help="ciągle wysyłaj linie CSV przez UDP zamiast nagrywać")
+    g.add_argument("--stream-host", default="127.0.0.1", help="adres odbiorcy (domyślnie ten komputer)")
+    g.add_argument("--stream-port", type=int, default=5001, help="port pierwszego odbiornika, kolejne +1")
+    g.add_argument("--stream-ports", default=None, metavar="RX1=5001,RX2=5002", help="porty ręcznie")
+    g.add_argument("--stream-label", default="live", help="wartość kolumny label w strumieniu")
     args = ap.parse_args()
 
     lay = load_layout(args.layout)
+    if args.stream:
+        return stream(args, lay)
     zones = [z["id"] for z in lay["zones_list"]]
     labels = [slug(x) for x in args.labels.split(",")] if args.labels else ["pusty"] + [z.lower() for z in zones]
     spoken = {z.lower(): f"strefa {z[0]} {z[1:]}" for z in zones}

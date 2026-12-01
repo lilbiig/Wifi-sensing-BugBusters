@@ -243,6 +243,32 @@ Dodatkowe opcje:
 ./esp.sh record -- --rx RX1=/dev/cu.usbserial-0001 --rx RX2=/dev/cu.usbserial-0002  # ręczne porty
 ```
 
+### Strumień na żywo dla innego programu (UDP)
+
+```bash
+./esp.sh stream                       # albo ./esp.sh record -- --stream; Ctrl+C kończy
+```
+
+Ciągłe czytanie wszystkich odbiorników bez etykiet, powtórzeń i zapisu do plików. Każdy pakiet od razu idzie jako **jedna linia CSV w osobnym datagramie UDP**, z tymi samymi kolumnami co w plikach z `record` (`pc_time,label,person,rep,rx,link,…,CSI_DATA`, bez nagłówka). `label` = `live`, `person` = `-`, `rep` = `0`.
+
+| Odbiornik | Adres |
+|---|---|
+| RX1 | `udp://127.0.0.1:5001` |
+| RX2 | `udp://127.0.0.1:5002` |
+
+Inne porty: `-- --stream-port 6000` (kolejne +1) albo `-- --stream-ports RX1=7001,RX2=7002`. Inny komputer w sieci: `-- --stream-host 192.168.1.20`.
+
+Odbiór: `tools/stream_reader.py` zamienia strumień z powrotem w zwykły CSV z nagłówkiem:
+
+```bash
+.venv/bin/python tools/stream_reader.py --port 5001 | python detektor.py     # RX1 na stdin detektora
+.venv/bin/python tools/stream_reader.py --port 5002 --out rx2_live.csv        # RX2 do pliku
+```
+
+Nagrywanie nigdy nie czeka na odbiorcę. Detektor można włączać i wyłączać w dowolnej chwili; gdy nikt nie słucha, pakiety przepadają. Przykład własnego odbioru (bez pomocnika) jest na początku `tools/stream_reader.py`.
+
+**Pełna specyfikacja dla autora detektora (kolumny, odczyt `CSI_DATA`, przykład odbiorcy): [STREAM_PROTOCOL.md](STREAM_PROTOCOL.md).**
+
 ### Krok 3: analiza i trening
 
 ```bash
@@ -336,6 +362,7 @@ tar -xzf esp_workshop_*.tar.gz && cd esp_workshop
 ./esp.sh layout [use 2tx_1rx|1tx_2rx]   układ płytek + rysunek
 ./esp.sh register [-p PORT] | assign TX1 <MAC>   przypisanie MAC do węzła
 ./esp.sh record [-- --session X --person Y --duration 20 --reps 5 --labels ... --rx RX1=PORT]
+./esp.sh stream [-- --stream-port 5001 --stream-host 127.0.0.1]   ciągły strumień CSV przez UDP
 ./esp.sh analyze [data/<sesja>]          wykresy + dataset.npz
 ./esp.sh train [data/<sesja>] [-- --by person]   model stref
 ./esp.sh live [-- --model M | --calib SESJA | --calib-time 15]   mapa na żywo

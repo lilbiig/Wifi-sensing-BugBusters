@@ -16,6 +16,7 @@
 #   ./esp.sh register [-p PORT]      zapisz MAC podłączonej płytki do węzła (robi to też flash)
 #   ./esp.sh assign TX1 AA:BB:..     ręczne przypisanie MAC do węzła
 #   ./esp.sh record   [-- opcje]     nagrania z etykietami stref (wszystkie odbiorniki naraz)
+#   ./esp.sh stream   [-- opcje]     ciągły strumień CSV przez UDP (RX1->:5001, RX2->:5002), bez plików
 #   ./esp.sh analyze  [data/<sesja>] wykresy diagnostyczne + dataset.npz
 #   ./esp.sh filters  [-- opcje]     Filter Lab: porównanie filtrów CSI (okienko; --report = w terminalu)
 #   ./esp.sh train    [data/<sesja>] trening modelu stref -> model.joblib
@@ -497,6 +498,7 @@ menu() {
   echo "  ${B}Lokalizacja${N}  (układ: ${LAYOUT#$ROOT/})"
   echo "  l) Pokaż układ płytek (layout.png)"
   echo "  r) Nagrywanie stref (dane treningowe)"
+  echo "  s) Strumień na żywo przez UDP (dla programu wykrywającego)"
   echo "  a) Analiza ostatniej sesji"
   echo "  f) Porównanie filtrów (Filter Lab)"
   echo "  t) Trening modelu stref"
@@ -516,6 +518,7 @@ menu() {
     5) do_capture ;;
     l|L) do_layout ;;
     r|R) do_record ;;
+    s|S) EXTRA=(--stream "${EXTRA[@]+"${EXTRA[@]}"}"); do_record ;;
     a|A) do_analyze ;;
     f|F) do_filters ;;
     t|T) do_train ;;
@@ -558,6 +561,7 @@ case "$CMD" in
   monitor)    do_monitor "${ROLE:-ap}" ;;
   capture)    do_capture ;;
   record)     do_record ;;
+  stream)     EXTRA=(--stream "${EXTRA[@]+"${EXTRA[@]}"}"); do_record ;;
   train)      do_train ;;
   live)       do_live ;;
   layout)     do_layout ;;
