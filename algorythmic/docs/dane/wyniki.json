@@ -1,0 +1,180 @@
+{
+ "dlugie2": {
+  "przesuniecie_s": 14,
+  "ocena": {
+   "ktos_jest": {
+    "tp": 137,
+    "fn": 0,
+    "fp": 0,
+    "tn": 13,
+    "czulosc": 1.0,
+    "swoistosc": 1.0,
+    "bal_acc": 1.0,
+    "n": 150
+   },
+   "wiecej": {
+    "tp": 102,
+    "fn": 20,
+    "fp": 6,
+    "tn": 22,
+    "czulosc": 0.8360655737704918,
+    "swoistosc": 0.7857142857142857,
+    "bal_acc": 0.8108899297423888,
+    "n": 150
+   },
+   "idzie": {
+    "tp": 46,
+    "fn": 0,
+    "fp": 0,
+    "tn": 21,
+    "czulosc": 1.0,
+    "swoistosc": 1.0,
+    "bal_acc": 1.0,
+    "n": 67
+   },
+   "wzm": {
+    "tp": 16,
+    "fn": 0,
+    "fp": 13,
+    "tn": 121,
+    "czulosc": 1.0,
+    "swoistosc": 0.9029850746268657,
+    "bal_acc": 0.9514925373134329,
+    "n": 150
+   }
+  }
+ },
+ "1605": {
+  "przesuniecie_s": 6,
+  "ocena": {
+   "ktos_jest": {
+    "tp": 399,
+    "fn": 28,
+    "fp": 28,
+    "tn": 2,
+    "czulosc": 0.9344262295081968,
+    "swoistosc": 0.06666666666666667,
+    "bal_acc": 0.5005464480874318,
+    "n": 457
+   },
+   "wiecej": {
+    "tp": 95,
+    "fn": 37,
+    "fp": 70,
+    "tn": 255,
+    "czulosc": 0.7196969696969697,
+    "swoistosc": 0.7846153846153846,
+    "bal_acc": 0.7521561771561771,
+    "n": 457
+   },
+   "idzie": {
+    "tp": 10,
+    "fn": 0,
+    "fp": 0,
+    "tn": 40,
+    "czulosc": 1.0,
+    "swoistosc": 1.0,
+    "bal_acc": 1.0,
+    "n": 50
+   },
+   "wzm": {
+    "tp": 4,
+    "fn": 0,
+    "fp": 39,
+    "tn": 435,
+    "czulosc": 1.0,
+    "swoistosc": 0.9177215189873418,
+    "bal_acc": 0.9588607594936709,
+    "n": 478
+   }
+  }
+ },
+ "rozdzielnosc": {
+  "ktoś jest (dlugie2)": {
+   "ponizej_progu_neg": 1.0,
+   "powyzej_progu_pos": 0.9854014598540146,
+   "n_neg": 13,
+   "n_pos": 137
+  },
+  "ktoś idzie": {
+   "ponizej_progu_neg": 0.9836065573770492,
+   "powyzej_progu_pos": 1.0,
+   "n_neg": 61,
+   "n_pos": 56
+  },
+  "więcej niż 1 osoba (gdy ktoś idzie)": {
+   "ponizej_progu_neg": 0.4470588235294118,
+   "powyzej_progu_pos": 0.7412935323383084,
+   "n_neg": 85,
+   "n_pos": 201
+  },
+  "wzmożony ruch (gdy ktoś idzie)": {
+   "ponizej_progu_neg": 0.7163636363636363,
+   "powyzej_progu_pos": 1.0,
+   "n_neg": 275,
+   "n_pos": 20
+  }
+ },
+ "obecnosc_statyczna": {
+  "sala1": {
+   "pusty_ponizej_progu": 0.8125,
+   "osoba_powyzej_progu": 0.3675675675675676,
+   "osoba_powyzej_progu_wg_sektora": {
+    "a1": 0.12,
+    "a2": 0.48,
+    "b1": 0.53,
+    "b2": 0.38,
+    "c1": 0.5,
+    "c2": 0.0
+   },
+   "n_pusty": 16,
+   "n_osoba": 185
+  },
+  "lezaki5": {
+   "pusty_ponizej_progu": 0.9117647058823529,
+   "osoba_powyzej_progu": 0.8309859154929577,
+   "osoba_powyzej_progu_wg_sektora": {
+    "a1": 0.56,
+    "a2": 0.88,
+    "b1": 0.86,
+    "b2": 0.96,
+    "c1": 1.0,
+    "c2": 0.63
+   },
+   "n_pusty": 34,
+   "n_osoba": 284
+  },
+  "lezaki4": {
+   "pusty_ponizej_progu": 1.0,
+   "osoba_powyzej_progu": 0.36059479553903345,
+   "osoba_powyzej_progu_wg_sektora": {
+    "a1": 0.0,
+    "a2": 0.0,
+    "b1": 0.5,
+    "b2": 0.45,
+    "c1": 1.0,
+    "c2": 0.0
+   },
+   "n_pusty": 34,
+   "n_osoba": 269
+  },
+  "lezaki3": {
+   "pusty_ponizej_progu": 0.7272727272727273,
+   "osoba_powyzej_progu": 0.8634538152610441,
+   "osoba_powyzej_progu_wg_sektora": {
+    "a1": 0.5,
+    "a2": 0.72,
+    "b1": 0.94,
+    "b2": 1.0,
+    "c1": 1.0,
+    "c2": 1.0
+   },
+   "n_pusty": 33,
+   "n_osoba": 249
+  }
+ },
+ "mapa_stref": {
+  "trafnosc": 0.7263157894736842,
+  "klatek": 285
+ }
+}
