@@ -52,22 +52,21 @@ def main():
     recs, info = load_all(args.data)
     base = A.compute_baselines(recs)
 
-    print("1/9 jakość danych");     Q = A.analyze_quality(recs, info, figdir)
-    print("2/9 odcisk kanału");     F = A.analyze_fingerprint(recs, info, figdir)
-    print("3/9 ruch");              M, series = A.analyze_motion(recs, info, base, figdir)
-    print("4/9 obecność statyczna"); S = A.analyze_static(recs, base, figdir)
-    print("5/9 oddech / tętno");    V = A.analyze_vitals(recs, M["rows"], figdir)
-    print("6/9 Doppler");           D, _ = A.analyze_doppler(recs, figdir)
-    print("7/9 liczba osób");       P = A.analyze_people(recs, M["rows"], D["rows"])
-    print("8/9 zdarzenia");         E = A.analyze_events(recs, base, series, figdir)
+    print("1/8 jakość danych");     Q = A.analyze_quality(recs, info, figdir)
+    print("2/8 odcisk kanału");     F = A.analyze_fingerprint(recs, info, figdir)
+    print("3/8 ruch");              M, series = A.analyze_motion(recs, info, base, figdir)
+    print("4/8 obecność statyczna"); S = A.analyze_static(recs, base, figdir)
+    print("5/8 Doppler");           D, _ = A.analyze_doppler(recs, figdir)
+    print("6/8 liczba osób");       P = A.analyze_people(recs, M["rows"], D["rows"])
+    print("7/8 zdarzenia");         E = A.analyze_events(recs, base, series, figdir)
     X = A.analyze_crosslink(recs, series)
-    print("9/9 reguły");            C = A.analyze_classifier(recs, base, figdir)
+    print("8/8 reguły");            C = A.analyze_classifier(recs, base, figdir)
 
     results = {"info": info, "recordings": [{"name": r.name, "session": r.session, "room": r.room,
                                              "activity": r.activity, "duration_s": round(r.duration, 2),
                                              "files": [os.path.relpath(f, args.data) for f in r.files],
                                              "packets": {k: v.n for k, v in r.streams.items()}} for r in recs],
-               "quality": Q, "fingerprint": F, "motion": M, "static": S, "vitals": V, "doppler": D,
+               "quality": Q, "fingerprint": F, "motion": M, "static": S, "doppler": D,
                "people": P, "events": E, "crosslink": X, "classifier": C}
     with open(os.path.join(args.out, "results.json"), "w") as f:
         json.dump(results, f, indent=1, ensure_ascii=False, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o))
@@ -136,16 +135,7 @@ def main():
     w(table(S["posture_pairs"], ["room", "session", "a", "b", "dissimilarity"]))
     w("".join(fig(f) for f in S["figures"]))
 
-    w("## 5. Oddech i tętno\n")
-    w("PCA na podnośnych o największej mocy w paśmie oddechowym, periodogram Lomba-Scargle'a na nierównych "
-      "próbkach, druga miara z autokorelacji. Tętno: pasmo 0.8–2.2 Hz po odcięciu oddechu i jego harmonicznych. "
-      "`breath_quality` = pik / mediana widma; `vs_empty` porównuje z tą samą miarą w pustym pokoju "
-      "(pusty pokój też daje jakiś pik – to poziom szumu metody). Przy 10 s nagrania rozdzielczość to ~6–7 /min.\n\n")
-    w(table(V["rows"], ["rec", "link", "activity", "breath_bpm", "breath_bpm_autocorr", "breath_quality",
-                        "breath_quality_vs_empty", "heart_bpm", "heart_quality", "motion_ratio", "reliable"]))
-    w("".join(fig(f) for f in V["figures"]))
-
-    w("## 6. Doppler, prędkość i kadencja chodu\n")
+    w("## 5. Doppler, prędkość i kadencja chodu\n")
     w(f"Spektrogram 3 pierwszych składowych PCA (filtr górnoprzepustowy 0.5 Hz, siatka 40 Hz). Częstotliwość f "
       f"odpowiada szybkości zmiany długości ścieżki odbitej v = f·λ ({LAMBDA * 100:.1f} cm/Hz); prędkość ciała "
       f"jest rzędu połowy tej wartości (zależnie od geometrii). `f85` = częstotliwość poniżej której jest 85% energii.\n\n")
@@ -153,7 +143,7 @@ def main():
                         "path_speed_p90_mps", "cadence_steps_per_min", "signal_subspace_dim", "pc1_share"]))
     w("".join(fig(f) for f in D["figures"]))
 
-    w("## 7. Liczba osób\n")
+    w("## 6. Liczba osób\n")
     w("`moving_equiv_vs_1walker` = log(ruch) / log(ruch jednej chodzącej osoby w tym samym pomieszczeniu). "
       "`signal_subspace_dim` = liczba wartości własnych kowariancji CSI większych niż największa w pustym pokoju.\n\n")
     w(table(P["rows"], ["rec", "activity", "true_people", "true_moving", "motion_ratio", "active_fraction",
@@ -161,7 +151,7 @@ def main():
     w("\nKorelacja Spearmana cech z faktyczną liczbą poruszających się osób:\n\n")
     w(table([{"cecha": k, **v} for k, v in P["spearman_vs_true_moving"].items()], ["cecha", "spearman_rho", "p"]))
 
-    w("## 8. Zdarzenia i segmentacja w czasie\n")
+    w("## 7. Zdarzenia i segmentacja w czasie\n")
     w("Segmenty ruchu: histereza na wskaźniku ruchu (okno 0.5 s). Zdarzenia statyczne: piki krzywej "
       "1 − corr(profil 1.25 s przed, profil 1.25 s po) powyżej 3× p99 pustego pokoju – trwała zmiana kanału "
       "(np. drzwi, osoba zajmuje nowe miejsce).\n\n")
@@ -169,11 +159,11 @@ def main():
                         "static_change_events_s", "max_static_change_vs_empty_p99"]))
     w("".join(fig(f) for f in E["figures"]))
 
-    w("## 9. Zgodność odbiorników\n")
+    w("## 8. Zgodność odbiorników\n")
     w("Korelacja szeregów wskaźnika ruchu między łączami (siatka 0.25 s, przesunięcie ±1 s).\n\n")
     w(table(X["rows"], ["rec", "activity", "pair", "corr_lag0", "corr_max", "lag_s"]))
 
-    w("## 10. Klasyfikator regułowy (pusto / obecność statyczna / ruch)\n")
+    w("## 9. Klasyfikator regułowy (pusto / obecność statyczna / ruch)\n")
     p = C["default_params"]
     w(f"Reguła na oknach 2 s (`STA→rx2`): ruch jeśli `mr > {p['T_move']}`; obecność jeśli `mr > {p['T_presence']}` "
       f"lub `dr > {p['T_dev']}`; inaczej pusto. `mr`, `dr` – jak w sekcjach 3–4, względem pustego pokoju sesji. "

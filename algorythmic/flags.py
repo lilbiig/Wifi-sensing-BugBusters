@@ -8,8 +8,7 @@ Wynik: output/flags/flags.csv, flags.json, flags.md (+ porównanie z etykietami 
 
 Flagi:
   nikogo_nie_ma, ktos_jest, wiecej_niz_jedna_osoba, ktos_idzie, idzie_wiecej_niz_jedna,
-  weszla_jedna_osoba, weszlo_wiecej_niz_jedna, oddech, puls (wysoki/standardowy/niski/brak/...),
-  anomalie (lista).
+  weszla_jedna_osoba, weszlo_wiecej_niz_jedna, anomalie (lista).
 
 Każda flaga ma pewność (wysoka/średnia/niska) i dowody liczbowe. Punktem odniesienia jest zawsze
 pusty pokój: nagranie `pusty` z tej samej sesji (pierwsza połowa), a gdy go brak – najbardziej
@@ -46,15 +45,12 @@ ENTRY_QUIET_S = 1.5       # cisza przed wejściem (po odcięciu brzegów)
 ENTRY_ACTIVE_S = 3.0      # ruch po wejściu
 BIN_S = 0.5               # rozdzielczość osi czasu
 EDGE_S = 0.6              # odcięcie brzegów (stany przejściowe filtrów)
-BREATH_LOW, BREATH_HIGH = 10.0, 22.0    # oddechy/min
-HEART_LOW, HEART_HIGH = 55.0, 100.0     # uderzenia/min
-T_VITAL_Q = 1.3           # jakość piku względem pustego pokoju, poniżej -> niewykryty
 
 EXPECTED = {   # czego spodziewamy się po etykiecie folderu (do oceny)
-    "pusty":   dict(nikogo_nie_ma=1, ktos_jest=0, wiecej_niz_jedna_osoba=0, ktos_idzie=0, idzie_wiecej_niz_jedna=0, weszla_jedna_osoba=0, weszlo_wiecej_niz_jedna=0, oddech="brak", puls="brak"),
-    "stoi":    dict(nikogo_nie_ma=0, ktos_jest=1, wiecej_niz_jedna_osoba=0, ktos_idzie=0, idzie_wiecej_niz_jedna=0, weszla_jedna_osoba=0, weszlo_wiecej_niz_jedna=0, oddech="standardowy", puls="standardowy"),
-    "siedzi":  dict(nikogo_nie_ma=0, ktos_jest=1, wiecej_niz_jedna_osoba=0, ktos_idzie=0, idzie_wiecej_niz_jedna=0, weszla_jedna_osoba=0, weszlo_wiecej_niz_jedna=0, oddech="standardowy", puls="standardowy"),
-    "tetno":   dict(nikogo_nie_ma=0, ktos_jest=1, wiecej_niz_jedna_osoba=0, ktos_idzie=0, idzie_wiecej_niz_jedna=0, weszla_jedna_osoba=0, weszlo_wiecej_niz_jedna=0, oddech="wysoki", puls="wysoki"),
+    "pusty":   dict(nikogo_nie_ma=1, ktos_jest=0, wiecej_niz_jedna_osoba=0, ktos_idzie=0, idzie_wiecej_niz_jedna=0, weszla_jedna_osoba=0, weszlo_wiecej_niz_jedna=0),
+    "stoi":    dict(nikogo_nie_ma=0, ktos_jest=1, wiecej_niz_jedna_osoba=0, ktos_idzie=0, idzie_wiecej_niz_jedna=0, weszla_jedna_osoba=0, weszlo_wiecej_niz_jedna=0),
+    "siedzi":  dict(nikogo_nie_ma=0, ktos_jest=1, wiecej_niz_jedna_osoba=0, ktos_idzie=0, idzie_wiecej_niz_jedna=0, weszla_jedna_osoba=0, weszlo_wiecej_niz_jedna=0),
+    "tetno":   dict(nikogo_nie_ma=0, ktos_jest=1, wiecej_niz_jedna_osoba=0, ktos_idzie=0, idzie_wiecej_niz_jedna=0, weszla_jedna_osoba=0, weszlo_wiecej_niz_jedna=0),
     "chodzi":  dict(nikogo_nie_ma=0, ktos_jest=1, wiecej_niz_jedna_osoba=0, ktos_idzie=1, idzie_wiecej_niz_jedna=0, weszla_jedna_osoba=0, weszlo_wiecej_niz_jedna=0),
     "dwie":    dict(nikogo_nie_ma=0, ktos_jest=1, wiecej_niz_jedna_osoba=1, ktos_idzie=1, idzie_wiecej_niz_jedna=1, weszla_jedna_osoba=0, weszlo_wiecej_niz_jedna=0),
     "trzy":    dict(nikogo_nie_ma=0, ktos_jest=1, wiecej_niz_jedna_osoba=1, ktos_idzie=1, idzie_wiecej_niz_jedna=0, weszla_jedna_osoba=0, weszlo_wiecej_niz_jedna=0),
@@ -159,30 +155,6 @@ def detect_entry(timeline, t_bins, d_t, d_E, e_med, door_events):
     return entries
 
 
-def vitals_consensus(rec, base, ref_sess, recs):
-    """Oddech i tętno: łącze z najlepszym pikiem względem pustego pokoju (ta sama miara w pustym = szum)."""
-    empty = next((r for r in recs if r.session == ref_sess and r.activity == "pusty"), None)
-    best_b, best_h, per = None, None, []
-    for link in A.LINKS:
-        v = A.vital_signs(rec.streams.get(link))
-        ve = A.vital_signs(empty.streams.get(link)) if empty is not None else None
-        if v is None or ve is None:
-            continue
-        qb = v["breath_quality"] / max(ve["breath_quality"], 1e-6)
-        qh = v["heart_quality"] / max(ve["heart_quality"], 1e-6)
-        # zgodność dwóch niezależnych miar oddechu (widmo vs autokorelacja)
-        agree = np.isfinite(v["breath_bpm_autocorr"]) and abs(v["breath_bpm"] - v["breath_bpm_autocorr"]) <= 3.5
-        per.append({"link": link, "breath_bpm": _r(v["breath_bpm"], 1), "breath_autocorr": _r(v["breath_bpm_autocorr"], 1),
-                    "breath_q_vs_empty": _r(qb), "heart_bpm": _r(v["heart_bpm"], 0), "heart_q_vs_empty": _r(qh),
-                    "agree": bool(agree)})
-        score = qb * (1.5 if agree else 1.0)
-        if best_b is None or score > best_b[0]:
-            best_b = (score, v["breath_bpm"], qb, agree, link)
-        if best_h is None or qh > best_h[0]:
-            best_h = (qh, v["heart_bpm"], link)
-    return best_b, best_h, per
-
-
 def recording_features(rec, recs, base, eref):
     s = rec.streams.get(PRIMARY)
     ref_sess, ref_kind = pick_reference(rec, recs, base)
@@ -245,14 +217,6 @@ def recording_features(rec, recs, base, eref):
         if mm.any():
             f[f"motion_ratio_{link}"] = _r(np.median(mi[mm]) / bl["mi_med"])
 
-    # --- funkcje życiowe
-    bb, bh, per = vitals_consensus(rec, base, ref_sess, recs)
-    f["vitals_links"] = per
-    if bb:
-        f["breath_bpm"], f["breath_q"], f["breath_agree"], f["breath_link"] = _r(bb[1], 1), _r(bb[2]), bb[3], bb[4]
-    if bh:
-        f["heart_bpm"], f["heart_q"], f["heart_link"] = _r(bh[1], 0), _r(bh[0]), bh[2]
-
     # --- jakość
     f["rate"] = _r(s.n / max(s.duration, 1e-6), 1)
     f["max_gap_s"] = _r(np.diff(s.t).max())
@@ -310,30 +274,6 @@ def decide(f):
     n_multi = any(e["multi"] for e in ent) or len(ent) >= 2
     F["weszlo_wiecej_niz_jedna"] = flag(int(n_multi), "średnia" if ent else "wysoka", ent_txt)
     F["weszla_jedna_osoba"] = flag(int(bool(ent) and not n_multi), "niska" if ent else "wysoka", ent_txt)
-
-    # oddech / puls
-    if not present:
-        F["oddech"] = flag("brak", conf, "nikogo nie ma")
-        F["puls"] = flag("brak", conf, "nikogo nie ma")
-    elif moving:
-        F["oddech"] = flag("nieoznaczalny (ruch)", "wysoka", "ruch zagłusza pasmo oddechowe")
-        F["puls"] = flag("nieoznaczalny (ruch)", "wysoka", "ruch zagłusza pasmo tętna")
-    else:
-        bpm, q, agree = f.get("breath_bpm"), f.get("breath_q") or 0, f.get("breath_agree")
-        if bpm is None or q < T_VITAL_Q:
-            F["oddech"] = flag("brak (nie wykryto)", "niska", f"najlepszy pik oddechowy tylko {q}× poziomu pustego pokoju")
-        else:
-            cat = "niski" if bpm < BREATH_LOW else "wysoki" if bpm > BREATH_HIGH else "standardowy"
-            F["oddech"] = flag(cat, "średnia" if (agree and q > 2) else "niska",
-                               f"{bpm}/min z {f.get('breath_link')} (pik {q}× pustego, widmo/autokorelacja zgodne={agree}); "
-                               f"rozdzielczość 10 s ≈ ±6/min")
-        hb, hq = f.get("heart_bpm"), f.get("heart_q") or 0
-        if hb is None or hq < T_VITAL_Q:
-            F["puls"] = flag("brak (nie wykryto)", "niska", f"pik w paśmie tętna {hq}× pustego pokoju")
-        else:
-            cat = "niski" if hb < HEART_LOW else "wysoki" if hb > HEART_HIGH else "standardowy"
-            F["puls"] = flag(cat, "niska", f"{hb}/min z {f.get('heart_link')} (pik {hq}× pustego); "
-                                           f"tętno z CSI 2.4 GHz w 10 s jest na granicy wykrywalności")
 
     # anomalie
     an = []
@@ -408,34 +348,31 @@ def main():
         results.append({"rec": rec.name, "session": rec.session, "activity": rec.activity,
                         "files": [os.path.relpath(p, args.data) for p in rec.files], "flags": F, "features": f})
         on = [k for k in BOOL_FLAGS if F.get(k, {}).get("value") == 1]
-        print(f"{rec.name:20s} {', '.join(on):70s} oddech={F.get('oddech', {}).get('value')} "
-              f"puls={F.get('puls', {}).get('value')} anomalie={len(F.get('anomalie', []))}")
+        print(f"{rec.name:20s} {', '.join(on):70s} anomalie={len(F.get('anomalie', []))}")
 
     summary, errors = evaluate(results)
     with open(os.path.join(args.out, "flags.json"), "w") as fh:
-        json.dump({"thresholds": {k: v for k, v in globals().items() if k.startswith(("T_", "ENTRY_", "BREATH_", "HEART_"))},
+        json.dump({"thresholds": {k: v for k, v in globals().items() if k.startswith(("T_", "ENTRY_"))},
                    "results": results, "evaluation": summary, "mismatches": errors},
                   fh, indent=1, ensure_ascii=False, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o))
 
     with open(os.path.join(args.out, "flags.csv"), "w", newline="") as fh:
         w = csv.writer(fh)
-        w.writerow(["nagranie", "pliki", "etykieta_folderu"] + BOOL_FLAGS + ["oddech", "puls", "anomalie"])
+        w.writerow(["nagranie", "pliki", "etykieta_folderu"] + BOOL_FLAGS + ["anomalie"])
         for r in results:
             F = r["flags"]
             w.writerow([r["rec"], " ".join(r["files"]), r["activity"]] +
                        [F.get(k, {}).get("value", "") for k in BOOL_FLAGS] +
-                       [F.get("oddech", {}).get("value", ""), F.get("puls", {}).get("value", ""),
-                        " | ".join(F.get("anomalie", []))])
+                       [" | ".join(F.get("anomalie", []))])
 
     L = ["# Flagi opisowe nagrań\n",
          "_Wygenerowane przez `algorythmic/flags.py`. ✔ = flaga ustawiona. W nawiasie pewność._\n",
-         "| nagranie | etykieta | " + " | ".join(BOOL_FLAGS) + " | oddech | puls |",
-         "|" + "---|" * (len(BOOL_FLAGS) + 4)]
+         "| nagranie | etykieta | " + " | ".join(BOOL_FLAGS) + " |",
+         "|" + "---|" * (len(BOOL_FLAGS) + 2)]
     for r in results:
         F = r["flags"]
         cells = [("✔" if F[k]["value"] else "·") + f" ({F[k]['confidence'][0]})" if k in F else "" for k in BOOL_FLAGS]
-        L.append(f"| {r['rec']} | {r['activity']} | " + " | ".join(cells) +
-                 f" | {F.get('oddech', {}).get('value', '')} | {F.get('puls', {}).get('value', '')} |")
+        L.append(f"| {r['rec']} | {r['activity']} | " + " | ".join(cells) + " |")
     L.append("\n## Zgodność z etykietami folderów\n")
     L.append("| flaga | trafne | z | trafność |\n|---|---|---|---|")
     for k, v in summary.items():
@@ -448,7 +385,7 @@ def main():
         L.append(f"### {r['rec']} ({r['activity']})\n")
         L.append(f"Pliki: {', '.join('`' + p + '`' for p in r['files'])}  \n"
                  f"Oś aktywności (co {BIN_S} s od {f.get('timeline_t0')} s; # ruch, + epizod, . cisza): `{f.get('timeline', '')}`\n")
-        for k in BOOL_FLAGS + ["oddech", "puls"]:
+        for k in BOOL_FLAGS:
             if k in F:
                 L.append(f"* **{k}** = {F[k]['value']} ({F[k]['confidence']}): {F[k]['evidence']}")
         L.append("* **anomalie**: " + ("; ".join(F.get("anomalie", [])) or "brak") + "\n")

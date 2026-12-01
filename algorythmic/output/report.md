@@ -1,6 +1,6 @@
 # Analiza algorytmiczna CSI – ESP32, kanał 13 (2.472 GHz)
 
-_Wygenerowane przez `algorythmic/run_analysis.py` (2026-12-01 15:03). Wszystkie liczby poniżej są liczone z surowych CSV; nic nie jest trenowane, poza jednym jawnie opisanym strojeniem progów reguł między pomieszczeniami._
+_Wygenerowane przez `algorythmic/run_analysis.py` (2026-12-01 16:18). Wszystkie liczby poniżej są liczone z surowych CSV; nic nie jest trenowane, poza jednym jawnie opisanym strojeniem progów reguł między pomieszczeniami._
 
 ## 0. Dane i układ pomiarowy
 
@@ -251,55 +251,7 @@ Odmienność profili par aktywności statycznych (ta sama sesja, `STA→rx2`):
 
 ![07_static_profile_change.png](figures/07_static_profile_change.png)
 
-## 5. Oddech i tętno
-
-PCA na podnośnych o największej mocy w paśmie oddechowym, periodogram Lomba-Scargle'a na nierównych próbkach, druga miara z autokorelacji. Tętno: pasmo 0.8–2.2 Hz po odcięciu oddechu i jego harmonicznych. `breath_quality` = pik / mediana widma; `vs_empty` porównuje z tą samą miarą w pustym pokoju (pusty pokój też daje jakiś pik – to poziom szumu metody). Przy 10 s nagrania rozdzielczość to ~6–7 /min.
-
-
-| rec | link | activity | breath_bpm | breath_bpm_autocorr | breath_quality | breath_quality_vs_empty | heart_bpm | heart_quality | motion_ratio | reliable |
-|---|---|---|---|---|---|---|---|---|---|---|
-| A:1305/pusty | STA→rx2 | pusty | 6.3 | 10.3 | 10.6 | 1.0 | 77.0 | 6.0 | 0.994 | False |
-| A:1305/stoi | STA→rx2 | stoi | 28.2 | 14.1 | 14.7 | 1.39 | 64.0 | 13.7 | 1.024 | True |
-| A:1305/stoi | TX2→rx1 | stoi | 39.0 | 18.5 | 3.6 |  | 73.0 | 8.4 | 1.154 | True |
-| A:1305/siedzi | STA→rx2 | siedzi | 10.5 | 11.5 | 27.9 | 2.63 | 60.0 | 5.5 | 0.908 | True |
-| A:1305/chodzi | STA→rx2 | chodzi | 29.4 | 32.4 | 3.5 | 0.33 | 65.0 | 21.1 | 1.035 | False |
-| A:1305/chodzi | TX2→rx1 | chodzi | 7.5 | 10.6 | 9.7 |  | 77.0 | 7.0 | 1.45 | False |
-| A:1305/tetno | STA→rx2 | tetno | 9.0 |  | 23.3 | 2.2 | 74.0 | 3.8 | 1.869 | True |
-| A:1305/tetno | STA→rx1 | tetno | 14.6 | 9.8 | 9.5 |  | 68.0 | 9.3 |  | True |
-| A:1305/tetno | TX2→rx1 | tetno | 10.0 | 10.2 | 4.3 |  | 81.0 | 20.6 | 1.183 | True |
-| A:1305/dwie | STA→rx2 | dwie | 40.7 | 9.8 | 5.0 | 0.47 | 68.0 | 7.0 | 2.118 | False |
-| A:1305/trzy | STA→rx2 | trzy | 26.2 | 27.9 | 4.8 | 0.46 | 63.0 | 24.2 | 2.328 | False |
-| A:1305/trzy | TX2→rx1 | trzy | 36.6 | 37.5 | 5.5 |  | 78.0 | 5.9 | 1.516 | False |
-| A:1314/pusty | STA→rx2 | pusty | 8.7 | 18.8 | 4.1 | 1.0 | 72.0 | 5.9 | 1.003 | False |
-| B:1318/pusty | STA→rx2 | pusty | 24.0 | 26.1 | 10.8 | 1.0 | 68.0 | 12.9 | 1.001 | False |
-| B:1318/pusty | STA→rx1 | pusty | 23.5 | 25.5 | 5.7 | 1.0 | 77.0 | 5.2 | 0.979 | False |
-| B:1318/pusty | TX2→rx1 | pusty | 21.3 | 23.1 | 5.2 | 1.0 | 80.0 | 14.9 | 0.89 | False |
-| B:1318/stoi | STA→rx2 | stoi | 13.4 | 15.4 | 5.2 | 0.48 | 60.0 | 7.0 | 0.997 | True |
-| B:1318/stoi | STA→rx1 | stoi | 10.0 | 10.4 | 16.4 | 2.89 | 63.0 | 7.8 | 1.053 | True |
-| B:1318/stoi | TX2→rx1 | stoi | 11.2 | 9.6 | 4.7 | 0.9 | 76.0 | 11.4 | 1.418 | True |
-| B:1318/siedzi | STA→rx2 | siedzi | 15.4 | 30.0 | 4.6 | 0.43 | 73.0 | 11.4 | 1.22 | True |
-| B:1318/siedzi | STA→rx1 | siedzi | 19.3 | 19.7 | 14.3 | 2.52 | 68.0 | 18.1 | 1.117 | True |
-| B:1318/siedzi | TX2→rx1 | siedzi | 20.3 | 20.3 | 12.6 | 2.44 | 74.0 | 6.5 | 1.259 | True |
-| B:1318/chodzi | STA→rx2 | chodzi | 18.1 | 18.8 | 8.2 | 0.75 | 68.0 | 13.9 | 1.285 | False |
-| B:1318/chodzi | STA→rx1 | chodzi | 10.0 | 10.5 | 9.5 | 1.67 | 67.0 | 11.6 | 2.252 | False |
-| B:1318/tetno | STA→rx2 | tetno | 18.1 | 17.6 | 11.0 | 1.01 | 76.0 | 3.8 | 0.909 | True |
-| B:1318/tetno | STA→rx1 | tetno | 8.7 | 16.9 | 6.3 | 1.11 | 84.0 | 3.9 | 1.338 | True |
-| B:1318/tetno | TX2→rx1 | tetno | 6.3 | 17.9 | 12.2 | 2.36 | 54.0 | 9.6 | 1.468 | True |
-| B:1318/dwie | STA→rx2 | dwie | 7.3 | 12.0 | 5.2 | 0.48 | 81.0 | 16.9 | 1.313 | False |
-| B:1318/dwie | STA→rx1 | dwie | 10.2 | 9.4 | 9.5 | 1.67 | 52.0 | 30.4 | 3.131 | False |
-| B:1318/trzy | STA→rx2 | trzy | 13.2 | 12.4 | 7.4 | 0.68 | 105.0 | 8.9 | 1.483 | False |
-| B:1318/trzy | STA→rx1 | trzy | 23.8 | 24.0 | 3.3 | 0.58 | 62.0 | 9.7 | 1.96 | False |
-| B:1318/trzy | TX2→rx1 | trzy | 8.5 |  | 9.9 | 1.92 | 84.0 | 6.1 | 1.401 | False |
-| B:1318/wchodzi | STA→rx2 | wchodzi | 11.0 | 12.5 | 5.0 | 0.46 | 59.0 | 7.8 | 1.028 | False |
-| B:1318/wchodzi | STA→rx1 | wchodzi | 15.4 | 19.4 | 10.1 | 1.77 | 82.0 | 11.0 | 1.47 | False |
-| B:1341/pusty | STA→rx2 | pusty | 15.6 | 9.6 | 11.5 | 1.0 | 116.0 | 14.8 | 0.968 | False |
-| B:1341/pusty | STA→rx1 | pusty | 10.5 | 12.1 | 7.5 | 1.0 | 65.0 | 5.3 | 0.902 | False |
-| B:1341/pusty | TX2→rx1 | pusty | 27.9 | 14.0 | 3.5 | 1.0 | 108.0 | 4.8 | 1.052 | False |
-| B:1341/siedzi | STA→rx2 | siedzi | 20.1 | 20.3 | 11.0 | 0.96 | 70.0 | 8.5 | 1.01 | True |
-
-![08_vital_signs.png](figures/08_vital_signs.png)
-
-## 6. Doppler, prędkość i kadencja chodu
+## 5. Doppler, prędkość i kadencja chodu
 
 Spektrogram 3 pierwszych składowych PCA (filtr górnoprzepustowy 0.5 Hz, siatka 40 Hz). Częstotliwość f odpowiada szybkości zmiany długości ścieżki odbitej v = f·λ (12.1 cm/Hz); prędkość ciała jest rzędu połowy tej wartości (zależnie od geometrii). `f85` = częstotliwość poniżej której jest 85% energii.
 
@@ -328,7 +280,7 @@ Spektrogram 3 pierwszych składowych PCA (filtr górnoprzepustowy 0.5 Hz, siatka
 ![09_doppler_roomA.png](figures/09_doppler_roomA.png)
 ![09_doppler_roomB.png](figures/09_doppler_roomB.png)
 
-## 7. Liczba osób
+## 6. Liczba osób
 
 `moving_equiv_vs_1walker` = log(ruch) / log(ruch jednej chodzącej osoby w tym samym pomieszczeniu). `signal_subspace_dim` = liczba wartości własnych kowariancji CSI większych niż największa w pustym pokoju.
 
@@ -365,7 +317,7 @@ Korelacja Spearmana cech z faktyczną liczbą poruszających się osób:
 | f85_hz_active | 0.164 | 0.5924 |
 | signal_subspace_dim | 0.767 | 0.0002 |
 
-## 8. Zdarzenia i segmentacja w czasie
+## 7. Zdarzenia i segmentacja w czasie
 
 Segmenty ruchu: histereza na wskaźniku ruchu (okno 0.5 s). Zdarzenia statyczne: piki krzywej 1 − corr(profil 1.25 s przed, profil 1.25 s po) powyżej 3× p99 pustego pokoju – trwała zmiana kanału (np. drzwi, osoba zajmuje nowe miejsce).
 
@@ -393,7 +345,7 @@ Segmenty ruchu: histereza na wskaźniku ruchu (okno 0.5 s). Zdarzenia statyczne:
 
 ![10_events_segments.png](figures/10_events_segments.png)
 
-## 9. Zgodność odbiorników
+## 8. Zgodność odbiorników
 
 Korelacja szeregów wskaźnika ruchu między łączami (siatka 0.25 s, przesunięcie ±1 s).
 
@@ -447,7 +399,7 @@ Korelacja szeregów wskaźnika ruchu między łączami (siatka 0.25 s, przesuni�
 | B:1341/siedzi | siedzi | STA→rx2 ~ TX2→rx1 | 0.285 | 0.367 | -0.25 |
 | B:1341/siedzi | siedzi | STA→rx1 ~ TX2→rx1 | 0.123 | 0.123 | 0.0 |
 
-## 10. Klasyfikator regułowy (pusto / obecność statyczna / ruch)
+## 9. Klasyfikator regułowy (pusto / obecność statyczna / ruch)
 
 Reguła na oknach 2 s (`STA→rx2`): ruch jeśli `mr > 2.5`; obecność jeśli `mr > 1.3` lub `dr > 2.0`; inaczej pusto. `mr`, `dr` – jak w sekcjach 3–4, względem pustego pokoju sesji. Okien: 216.
 

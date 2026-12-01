@@ -159,6 +159,15 @@ def load_all(data_dir=DATA_DIR, verbose=True):
             if files:
                 raw_files[(sess, act)] = {f: _read_file(f) for f in files}
 
+    # analiza offline obsługuje układ z pierwszych sesji (rx1 = sniffer, rx2 = AP);
+    # sesje w nowym formacie (np. RX1 = AP, RX2 = sniffer) obsługuje realtime.py
+    bad = sorted({s for (s, _), fl in raw_files.items()
+                  if any(r["rx"] not in ("rx1", "rx2") for rows in fl.values() for r in rows[:50])})
+    if bad:
+        if verbose:
+            print(f"Pomijam sesje w innym układzie odbiorników: {', '.join(bad)} (użyj realtime.py replay)")
+        raw_files = {k: v for k, v in raw_files.items() if k[0] not in bad}
+
     # --- identyfikacja nadawców
     from collections import Counter
     rx2_macs, rx1_macs = Counter(), Counter()
@@ -211,6 +220,6 @@ def load_all(data_dir=DATA_DIR, verbose=True):
             "secondary_channel": secondary,
             "subcarriers": {rx: sorted(sc_maps[rx][masks[rx]].tolist()) for rx in masks}}
     if verbose:
-        print(f"Wczytano {len(recordings)} nagrań z {len(sessions)} sesji. STA={sta}, TX2={ap}, "
+        print(f"Wczytano {len(recordings)} nagrań z {len({r.session for r in recordings})} sesji. STA={sta}, TX2={ap}, "
               f"podnośne: rx1={info['valid_subcarriers']['rx1']}, rx2={info['valid_subcarriers']['rx2']}")
     return recordings, info

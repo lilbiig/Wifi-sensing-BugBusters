@@ -1,0 +1,477 @@
+"""Silnik flag w czasie rzeczywistym.
+
+Co sekundę (HOP_S) z bieżących pakietów powstaje REKORD historii (profil kanału, wskaźnik ruchu,
+ramki Dopplera, zmiany skokowe kanału, RSSI) i zestaw flag. Historia obejmuje ostatnie 5 minut
+i jest zapisywana na dysk, więc kolejne uruchomienie startuje z gotową podstawą.
+
+PODSTAWA (odniesienie, względem którego liczone są wszystkie progi) pochodzi z historii:
+  * "pusty pokój" – rekordy, w których system orzekł, że nikogo nie ma (co najmniej MIN_EMPTY_S s);
+  * "tło startowe" – gdy takich rekordów brak (pierwsze uruchomienie, ktoś cały czas jest):
+    najspokojniejsze rekordy z historii, które nie były oznaczone jako obecność. Podstawa uaktualnia się
+    co sekundę, więc flagi oznaczają wtedy "zmianę względem poprzednich chwil";
+  * "kalibracja" – pierwsze sekundy, gdy historii jest za mało na jakąkolwiek decyzję.
+Rekordy z obecnością nie wchodzą do podstawy, więc nieruchoma osoba nie "znika". Jeśli jednak kanał
+trwale się zmienił, a przez REANCHOR_S nie było żadnego ruchu, podstawa jest przestawiana
+(anomalia "zmiana otoczenia").
+"""
+import json
+import os
+from bisect import bisect_left
+from collections import Counter, deque
+from datetime import datetime
+
+import numpy as np
+from scipy import signal
+
+import dsp
+import flags as FL
+from csi_io import LAMBDA
+
+HIST_S = 300.0          # długość historii
+HOP_S = 1.0             # co ile sekund decyzja
+BUF_S = 15.0            # bufor surowych pakietów (Doppler potrzebuje 8 s)
+DOP_WIN_S = 8.0         # okno do spektrogramu
+DOP_LAG_S = 1.0         # ramki brane z [t-2, t-1] (brzeg filtru) -> opóźnienie ~1-2 s
+FS_D = 40.0
+MIN_EMPTY_S = 8         # tyle sekund "pusto" w historii wystarcza na podstawę "pusty pokój"
+CALIB_MIN_S = 6         # minimalna liczba sekund historii przed pierwszą decyzją
+EXCL_S = 2.0            # ostatnie sekundy nie wchodzą do podstawy
+WIN_MOVE_S = 4.0
+WIN_MULTI_S = 6.0
+EVENT_HOLD_S = 5.0      # jak długo flaga wejścia jest widoczna po zdarzeniu
+REANCHOR_S = 180.0
+T_WZM_ENERGY = 8.0      # wzmożony ruch: energia Dopplera / podstawa
+T_WZM_SPEED = 1.8       # ... albo prędkość zmiany ścieżki p90 [m/s]
+T_WZM_REL = 2.5         # ... albo energia > 2.5 × typowy ruch z ostatnich 5 minut
+T_PRES_ENERGY_RT = FL.T_PRESENCE_ENERGY  # obecność z samej energii ruchu (1.6×, jak w flags.py)
+T_DOOR = 10.0           # zmiana skokowa kanału: > 10 × p99 podstawy
+VALID_IDX = {0: np.r_[38:64, 2:27], 1: np.r_[6:32, 33:59], 2: np.r_[6:32, 33:59]}
+FLAG_NAMES = ["nikogo_nie_ma", "ktos_jest", "wiecej_niz_jedna_osoba", "ktos_idzie", "idzie_wiecej_niz_jedna",
+              "wzmozony_ruch", "weszla_jedna_osoba", "weszlo_wiecej_niz_jedna"]
+
+
+class Link:
+    def __init__(self, name, rx, mac):
+        self.name, self.rx, self.mac = name, rx, mac
+        self.t, self.c, self.rssi = [], [], []
+        self.n_total = 0
+
+    def add(self, t, c, rssi):
+        self.t.append(t)
+        self.c.append(c)
+        self.rssi.append(rssi)
+        self.n_total += 1
+        if len(self.t) > 4000 and self.t[0] < t - BUF_S:
+            k = bisect_left(self.t, t - BUF_S)
+            del self.t[:k], self.c[:k], self.rssi[:k]
+
+    def window(self, t0, t1):
+        i0, i1 = bisect_left(self.t, t0), bisect_left(self.t, t1 + 1e-9)
+        if i1 - i0 == 0:
+            return np.empty(0), np.empty((0, 0), complex), np.empty(0)
+        return np.array(self.t[i0:i1]), np.array(self.c[i0:i1]), np.array(self.rssi[i0:i1], float)
+
+    @property
+    def last_t(self):
+        return self.t[-1] if self.t else None
+
+
+def _f(x, nd=3):
+    return None if x is None or not np.isfinite(x) else round(float(x), nd)
+
+
+class Engine:
+    def __init__(self, sta_mac=None, state_path=None, hist_s=HIST_S, log=print):
+        self.sta_mac = sta_mac.upper() if sta_mac else None
+        self.state_path, self.hist_s, self.log = state_path, hist_s, log
+        self.counts = Counter()
+        self.links, self.locked, self.pending = {}, False, []
+        self.primary = None
+        self.history = deque()
+        self.loaded = None
+        self.raw_present, self.raw_multi = deque(maxlen=3), deque(maxlen=3)
+        self.present = False
+        self.empty_streak = 0
+        self.entries, self.doors = [], []
+        self.foreign = deque()
+        self.prev_mode, self.prev_anoms = None, set()
+        self.last_save = None
+        if state_path and os.path.exists(state_path):
+            try:
+                with open(state_path) as fh:
+                    self.loaded = json.load(fh)
+            except (OSError, ValueError) as e:
+                log(f"! nie udało się wczytać historii {state_path}: {e}")
+
+    # ------------------------------------------------------------ pakiety
+    def ingest(self, p):
+        self.counts[(p.rx, p.role, p.mac)] += 1
+        if not self.locked:
+            self.pending.append(p)
+            if len(self.pending) % 50 == 0:
+                self._try_lock()
+            return
+        self._route(p)
+
+    def _route(self, p):
+        link = self.links.get((p.rx, p.mac))
+        is_own = link is not None
+        self.foreign.append((p.t, not is_own))
+        if not is_own:
+            return
+        idx = VALID_IDX.get(p.sec, VALID_IDX[0])
+        raw = p.raw.astype(np.float32)
+        c = (raw[1::2] + 1j * raw[0::2])[idx]
+        link.add(p.t, c, p.rssi)
+
+    def _try_lock(self):
+        ap_pk = {k: v for k, v in self.counts.items() if k[1] == "AP"}
+        total = sum(self.counts.values())
+        if self.sta_mac:
+            sta = self.sta_mac
+        elif sum(ap_pk.values()) >= 100:
+            sta = Counter({k[2]: v for k, v in ap_pk.items()}).most_common(1)[0][0]
+        elif total >= 400:
+            sta = Counter({k[2]: v for k, v in self.counts.items()}).most_common(1)[0][0]
+        else:
+            return
+        by_rx = Counter({k[0]: v for k, v in self.counts.items() if k[2] == sta})
+        if not by_rx:
+            return
+        ap_rx = [k[0] for k in ap_pk if k[2] == sta]
+        prx = ap_rx[0] if ap_rx else by_rx.most_common(1)[0][0]
+        self.primary = f"STA→{prx}"
+        self.links = {(prx, sta): Link(self.primary, prx, sta)}
+        for rx in by_rx:
+            if rx != prx:
+                self.links[(rx, sta)] = Link(f"STA→{rx}", rx, sta)
+        others = Counter({(k[0], k[2]): v for k, v in self.counts.items() if k[0] != prx and k[2] != sta})
+        if others:
+            (rx2, mac2), n2 = others.most_common(1)[0]
+            if n2 >= 30:
+                self.links[(rx2, mac2)] = Link(f"TX2→{rx2}", rx2, mac2)
+        self.locked = True
+        self.log("# łącza: " + ", ".join(f"{l.name} ({l.mac})" for l in self.links.values())
+                 + f"; główne: {self.primary}")
+        for p in self.pending:
+            self._route(p)
+        self.pending = []
+        self._adopt_history()
+
+    def _adopt_history(self):
+        if not self.loaded:
+            return
+        st, self.loaded = self.loaded, None
+        names = {l.name: l.mac for l in self.links.values()}
+        if st.get("primary") != self.primary or any(names.get(k) != v for k, v in st.get("links", {}).items()
+                                                   if k in names):
+            self.log("! zapisana historia pochodzi z innego układu łączy – startuję bez historii")
+            return
+        t_now = self.links_primary().last_t or 0
+        recs = [r for r in st.get("history", []) if t_now - self.hist_s <= r["t"] <= t_now]
+        for r in recs:
+            for lk in r.get("links", {}).values():
+                lk["prof"] = np.array(lk["prof"])
+            self.history.append(r)
+        self.log(f"# wczytano historię: {len(recs)} s z ostatnich {self.hist_s / 60:.0f} min"
+                 + ("" if recs else " (zapis był starszy – start bez historii)"))
+
+    def links_primary(self):
+        return next(l for l in self.links.values() if l.name == self.primary)
+
+    # ------------------------------------------------------------ zapis stanu
+    def save_state(self, path=None):
+        path = path or self.state_path
+        if not path or not self.locked:
+            return
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        hist = []
+        for r in self.history:
+            rr = dict(r)
+            rr["links"] = {k: {**v, "prof": [round(float(x), 5) for x in v["prof"]]} for k, v in r["links"].items()}
+            hist.append(rr)
+        tmp = path + ".tmp"
+        with open(tmp, "w") as fh:
+            json.dump({"version": 1, "primary": self.primary,
+                       "links": {l.name: l.mac for l in self.links.values()}, "history": hist}, fh)
+        os.replace(tmp, path)
+
+    # ------------------------------------------------------------ podstawa
+    def reference(self, now):
+        recs = [r for r in self.history if r["t"] < now - EXCL_S]
+        empty = [r for r in recs if r.get("state") == "empty"]
+        if len(empty) >= MIN_EMPTY_S:
+            mode, R = "pusty pokój", empty
+        else:
+            # tylko chwile bez orzeczonej obecności/ruchu (kalibracja startowa albo pewne "pusto")
+            cand = [r for r in recs if r.get("state") in (None, "empty") and r.get("E")
+                    and self.primary in r["links"]]
+            if len(cand) < CALIB_MIN_S:
+                return None
+            em = np.array([np.median(r["E"]) for r in cand])
+            R = [r for r, e in zip(cand, em) if e <= np.percentile(em, 70)]     # bez sekund z ruchem
+            mode = "tło startowe"
+        R = self._consistent(R)
+        if len(R) < 3:
+            return None
+        ref = {"mode": mode, "n": len(R), "links": {}}
+        for name in {k for r in R for k in r["links"]}:
+            rr = [r for r in R if name in r["links"]]
+            rs = [r["links"][name] for r in rr]
+            if len(rs) < 3:
+                continue
+            P = np.array([x["prof"] for x in rs])
+            prof = np.median(P, axis=0)
+            # szum liczony tak jak decyzja: profil z 2 kolejnych sekund vs mediana POZOSTAŁYCH rekordów
+            pairs = [(i, i + 1) for i in range(len(rr) - 1) if rr[i + 1]["t"] - rr[i]["t"] <= 1.5 * HOP_S]
+            groups = pairs if len(pairs) >= 3 else [(i,) for i in range(len(P))]
+            dev = []
+            for g in groups:
+                rest = np.delete(P, list(g), 0) if len(P) - len(g) >= 2 else P
+                dev.append(1 - np.corrcoef(P[list(g)].mean(0), np.median(rest, axis=0))[0, 1])
+            dev = np.array(dev)
+            noise = max(float(np.percentile(dev, 90)), 1.5 * float(np.median(dev)), 1e-4)
+            ref["links"][name] = {"prof": prof, "dev_noise": noise,
+                                  "mi": float(np.median([x["mi"] for x in rs])),
+                                  "rssi": float(np.median([x["rssi"] for x in rs])),
+                                  "rate": float(np.median([x["n"] for x in rs]))}
+        E = np.concatenate([r["E"] for r in R if r.get("E")]) if any(r.get("E") for r in R) else np.array([])
+        D = np.concatenate([r["d"] for r in R if r.get("d")]) if any(r.get("d") for r in R) else np.array([])
+        if not len(E) or self.primary not in ref["links"]:
+            return None
+        ref["E"] = float(np.median(E))
+        ref["d_noise"] = max(float(np.percentile(D, 99)), 1e-4) if len(D) >= 10 else None
+        return ref
+
+    def _consistent(self, R):
+        """Spójna większość: odrzuca rekordy, których profil odstaje od mediany (np. pierwsze sekundy z osobą)."""
+        R = [r for r in R if self.primary in r["links"]]
+        if len(R) < 5:
+            return R
+        P = np.array([r["links"][self.primary]["prof"] for r in R])
+        m0 = np.median(P, axis=0)
+        d = np.array([1 - np.corrcoef(p, m0)[0, 1] for p in P])
+        keep = d <= 3 * np.median(d) + 1e-6
+        return [r for r, k in zip(R, keep) if k]
+
+    # ------------------------------------------------------------ cechy bieżącej sekundy
+    def _record(self, now):
+        rec = {"t": now, "links": {}}
+        for l in self.links.values():
+            tt, cc, rr = l.window(now - 4.0, now)
+            if len(tt) < 4:
+                continue
+            a, _ = dsp.hampel(dsp.normalized_amp(cc), k=5)
+            m = tt > now - HOP_S
+            if m.sum() < 3:
+                continue
+            seg = a[m]
+            rec["links"][l.name] = {"prof": seg.mean(0), "mi": float((seg.std(0) / np.maximum(seg.mean(0), 1e-9)).mean()),
+                                    "n": int(m.sum()), "rssi": float(rr[m].mean())}
+        pl = self.links_primary()
+        tt, cc, _ = pl.window(now - DOP_WIN_S, now)
+        if len(tt) >= 60 and tt[-1] - tt[0] > 3.0:
+            a, _ = dsp.hampel(dsp.normalized_amp(cc), k=5)
+            tn, x, _ = dsp.resample(tt, a, FS_D, max_gap=0.25)
+            x = dsp.butter_filter(x, FS_D, lo=0.5, order=3)
+            pcs, _, _ = dsp.pca(x, 3)
+            S = None
+            for k in range(pcs.shape[1]):
+                f, ts, Sk = signal.spectrogram(pcs[:, k], FS_D, nperseg=32, noverlap=28, mode="psd")
+                S = Sk if S is None else S + Sk
+            band = f >= 1.0
+            E = S[band].sum(0)
+            cum = np.cumsum(S[band], axis=0) / np.maximum(E, 1e-18)
+            f85 = f[band][np.argmax(cum >= 0.85, axis=0)]
+            ft = ts + tn[0]
+            sel = (ft > now - DOP_LAG_S - HOP_S) & (ft <= now - DOP_LAG_S)
+            rec["E"], rec["f85"], rec["ft"] = E[sel].tolist(), f85[sel].tolist(), ft[sel].tolist()
+            # skokowa zmiana profilu w punkcie c: korelacja profili 1.25 s przed i po (opóźnienie 1.45 s)
+            d, dt = [], []
+            for c in np.arange(now - 1.45 - HOP_S + 0.1, now - 1.45 + 1e-9, 0.1):
+                i0, i1, i2, i3 = np.searchsorted(tt, [c - 1.45, c - 0.2, c + 0.2, c + 1.45])
+                if i1 - i0 >= 5 and i3 - i2 >= 5:
+                    d.append(float(1 - np.corrcoef(a[i0:i1].mean(0), a[i2:i3].mean(0))[0, 1]))
+                    dt.append(float(c))
+            rec["d"], rec["dt"] = d, dt
+        while self.foreign and self.foreign[0][0] < now - 5:
+            self.foreign.popleft()
+        rec["foreign"] = (sum(x[1] for x in self.foreign) / len(self.foreign)) if self.foreign else 0.0
+        return rec
+
+    def _frames(self, rec, t0):
+        E, F, T = [], [], []
+        for r in list(self.history) + [rec]:
+            if r.get("ft") and r["t"] >= t0:
+                E += r["E"]; F += r["f85"]; T += r["ft"]
+        return np.array(E), np.array(F), np.array(T)
+
+    # ------------------------------------------------------------ krok
+    def step(self, now):
+        out = {"t": now, "time": datetime.fromtimestamp(now).strftime("%Y-%m-%d %H:%M:%S.%f")[:-5],
+               "flags": {}, "events": [], "anomalies": []}
+        if not self.locked:
+            out["mode"] = "identyfikacja łączy"
+            return out
+        pl = self.links_primary()
+        if pl.last_t is None or now - pl.last_t > 2.0:
+            out["mode"] = self.prev_mode or "kalibracja"
+            out["anomalies"].append(f"brak pakietów na łączu głównym {self.primary} od "
+                                    f"{(now - pl.last_t) if pl.last_t else float('inf'):.0f} s")
+            return self._finish(out, None)
+        while self.history and self.history[0]["t"] < now - self.hist_s:
+            self.history.popleft()
+        rec = self._record(now)
+        ref = self.reference(now)
+        if ref is None or self.primary not in rec["links"] or not rec.get("ft"):
+            out["mode"] = "kalibracja"
+            out["ref_s"] = len(self.history)
+            rec["state"] = None
+            return self._finish(out, rec)
+        out["mode"], out["ref_s"] = ref["mode"], ref["n"]
+
+        # --- obecność statyczna (profil z 2 s)
+        prof = [rec["links"][self.primary]["prof"]]
+        if self.history and self.primary in self.history[-1]["links"] and now - self.history[-1]["t"] < 1.5 * HOP_S:
+            prof.append(self.history[-1]["links"][self.primary]["prof"])
+        rp = ref["links"][self.primary]
+        dev = (1 - np.corrcoef(np.mean(prof, 0), rp["prof"])[0, 1]) / rp["dev_noise"]
+
+        # --- ruch (Doppler)
+        E4, F4, _ = self._frames(rec, now - WIN_MOVE_S)
+        E6, _, _ = self._frames(rec, now - WIN_MULTI_S)
+        act4 = E4 > FL.T_ACTIVE_E * ref["E"]
+        af = float(act4.mean()) if len(E4) else 0.0
+        er4 = float(np.median(E4) / ref["E"]) if len(E4) else 0.0
+        er6 = float(np.median(E6) / ref["E"]) if len(E6) else 0.0
+        speed = float(np.percentile(F4[act4], 90) * LAMBDA) if act4.sum() >= 3 else None
+        rec["af"] = float((np.array(rec["E"]) > FL.T_ACTIVE_E * ref["E"]).mean()) if rec["E"] else 0.0
+
+        raw_p = dev > FL.T_PRESENCE_DEV or af >= FL.T_PRESENCE_ACTIVE or er4 >= T_PRES_ENERGY_RT
+        self.raw_present.append(raw_p)
+        if not self.present and sum(self.raw_present) >= 2:
+            self.present = True
+        elif self.present and not any(self.raw_present) and len(self.raw_present) == 3:
+            self.present = False
+        moving = self.present and af >= FL.T_MOVING_ACTIVE
+        self.raw_multi.append(self.present and er6 >= FL.T_MULTI_ENERGY)
+        multi = self.present and sum(self.raw_multi) >= 2
+        mov_hist = [r["er"] for r in self.history if r.get("state") == "moving" and r.get("er")]
+        rel = er4 / np.median(mov_hist) if len(mov_hist) >= 20 else 0
+        wzm = moving and (er6 >= T_WZM_ENERGY or (speed or 0) >= T_WZM_SPEED or rel >= T_WZM_REL)
+        sure_empty = dev < 0.5 * FL.T_PRESENCE_DEV and af < 0.05 and er4 < 1.3
+        rec["state"] = "moving" if moving else "present" if self.present else "empty" if sure_empty else "uncertain"
+        rec["er"] = er4
+        F = out["flags"]
+        F.update(nikogo_nie_ma=not self.present, ktos_jest=self.present, ktos_idzie=moving,
+                 wiecej_niz_jedna_osoba=multi, idzie_wiecej_niz_jedna=moving and multi, wzmozony_ruch=wzm)
+        out["features"] = {"dev_ratio": _f(dev, 1), "active_fraction": _f(af, 2), "energy_ratio_4s": _f(er4, 2),
+                           "energy_ratio_6s": _f(er6, 2), "path_speed_p90": _f(speed, 2), "rel_to_typical_motion": _f(rel, 2)}
+
+        # --- zdarzenia skokowe (drzwi)
+        if ref["d_noise"] and rec.get("d"):
+            d, dt = np.array(rec["d"]), np.array(rec["dt"])
+            for i in np.where(d > T_DOOR * ref["d_noise"])[0]:
+                if not self.doors or dt[i] - self.doors[-1] > 1.5:
+                    self.doors.append(float(dt[i]))
+        self.doors = [x for x in self.doors if x > now - 60]
+
+        # --- wejścia (ta sama reguła co flags.py, na osi 0.5 s z ostatnich 25 s)
+        self._entries(rec, ref, now, out)
+
+        # --- anomalie
+        self._anomalies(rec, ref, now, out, dev, moving, speed, multi)
+        return self._finish(out, rec)
+
+    def _entries(self, rec, ref, now, out):
+        E, _, T = self._frames(rec, now - 25)
+        if len(T) < 20:
+            return
+        b0 = np.floor((T[0]) / FL.BIN_S) * FL.BIN_S
+        bins = np.arange(b0, T[-1] - FL.BIN_S / 2, FL.BIN_S)
+        act = E > FL.T_ACTIVE_E * ref["E"]
+        tl = []
+        for b in bins:
+            m = (T >= b) & (T < b + FL.BIN_S)
+            tl.append(float(act[m].mean()) if m.any() else 0.0)
+        found = FL.detect_entry(tl, bins, T, E, ref["E"], self.doors)
+        for e in found:
+            prev = next((x for x in self.entries if abs(x["t_start"] - e["t_start"]) <= 1.0), None)
+            prior_empty = any(r.get("state") == "empty" for r in self.history if e["t_start"] - 4 <= r["t"] < e["t_start"])
+            desc = "weszlo_wiecej_niz_jedna" if e["multi"] else "weszla_jedna_osoba"
+            ev = {"t": e["t_start"], "event": desc, "energy_after": e["energy_after"], "doors": e["door_events"],
+                  "from_empty": prior_empty}
+            if prev is None:
+                self.entries.append({"t_start": e["t_start"], "multi": e["multi"], "shown": now})
+                out["events"].append(ev)
+            elif e["multi"] and not prev["multi"] and now - prev["t_start"] < 15:
+                prev["multi"], prev["shown"] = True, now
+                ev["event"] = "weszlo_wiecej_niz_jedna"
+                ev["update"] = True
+                out["events"].append(ev)
+        self.entries = [x for x in self.entries if x["t_start"] > now - 60]
+        recent = [x for x in self.entries if now - x["shown"] <= EVENT_HOLD_S]
+        out["flags"]["weszlo_wiecej_niz_jedna"] = any(x["multi"] for x in recent)
+        out["flags"]["weszla_jedna_osoba"] = any(not x["multi"] for x in recent) and not out["flags"]["weszlo_wiecej_niz_jedna"]
+
+    def _static_run(self, state, now):
+        n = 0
+        for r in reversed(self.history):
+            if r.get("state") != state or (r.get("af") or 0) >= FL.T_PRESENCE_ACTIVE:
+                break
+            n += 1
+        return n * HOP_S
+
+    def _anomalies(self, rec, ref, now, out, dev, moving, speed, multi):
+        an = out["anomalies"]
+        lp = rec["links"][self.primary]
+        rp = ref["links"][self.primary]
+        if rp["rate"] >= 10 and lp["n"] < 0.6 * rp["rate"]:
+            an.append(f"spadek pakietów na {self.primary}: {lp['n']}/s (zwykle {rp['rate']:.0f}/s)")
+        for l in self.links.values():
+            if l.name != self.primary and l.n_total > 50 and l.last_t is not None and now - l.last_t > 5:
+                an.append(f"brak pakietów na {l.name} od {now - l.last_t:.0f} s")
+        if abs(lp["rssi"] - rp["rssi"]) >= 3:
+            an.append(f"RSSI {self.primary} zmienione o {lp['rssi'] - rp['rssi']:+.0f} dB względem podstawy"
+                      + (" (zasłonięcie / ktoś przy antenie)" if self.present else " (zmiana tła)"))
+        recent = [r for r in self.history if r["t"] >= now - 60 and self.primary in r["links"]]
+        if len(recent) >= 20:
+            med = np.median([r["links"][self.primary]["rssi"] for r in recent])
+            if abs(lp["rssi"] - med) >= 4 and abs(lp["rssi"] - rp["rssi"]) < 3:
+                an.append(f"nagła zmiana RSSI o {lp['rssi'] - med:+.0f} dB względem ostatniej minuty")
+        if rec["foreign"] > 0.3:
+            an.append(f"{100 * rec['foreign']:.0f}% pakietów od obcych nadawców (zakłócenia na kanale)")
+        if self.doors and now - self.doors[-1] <= 3 and not moving and not any(
+                r.get("state") == "moving" for r in self.history if r["t"] >= self.doors[-1] - 2):
+            an.append(f"skokowa zmiana kanału bez ruchu ({datetime.fromtimestamp(self.doors[-1]).strftime('%H:%M:%S')}) – drzwi? przestawienie?")
+        if dev > 100 and not moving:
+            an.append(f"bardzo duża trwała zmiana kanału ({dev:.0f}× szumu podstawy) bez ruchu – ktoś tuż przy antenie "
+                      f"lub przestawione urządzenie")
+        for l in self.links.values():
+            if l.name == self.primary or l.name not in rec["links"] or l.name not in ref["links"]:
+                continue
+            r = rec["links"][l.name]["mi"] / max(ref["links"][l.name]["mi"], 1e-9)
+            if r > 2.0 and not moving:
+                an.append(f"{l.name} widzi ruch (×{r:.1f}), łącze główne nie – ruch poza strefą łącza głównego")
+        # przestawienie podstawy przy trwałej zmianie tła
+        if self.present and not moving:
+            run = self._static_run("present", now)
+            if run >= REANCHOR_S:
+                for r in self.history:
+                    if r["t"] >= now - run:
+                        r["state"] = "empty"
+                rec["state"] = "empty"
+                self.present = False
+                self.raw_present.clear()
+                an.append(f"zmiana otoczenia: {run:.0f} s trwałej zmiany kanału bez ruchu – nowa podstawa")
+
+    def _finish(self, out, rec):
+        if rec is not None:
+            self.history.append(rec)
+        if out.get("mode") != self.prev_mode:
+            out["mode_changed"] = True
+            self.prev_mode = out.get("mode")
+        if self.state_path and (self.last_save is None or out["t"] - self.last_save >= 30):
+            self.save_state()
+            self.last_save = out["t"]
+        return out

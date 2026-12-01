@@ -19,7 +19,6 @@ from csi_io import (ACT_ORDER, ACTIVITIES, COARSE, COARSE_NAMES, LAMBDA, N_MOVIN
 PRIMARY = "STA→rx2"
 LINKS = ["STA→rx2", "STA→rx1", "TX2→rx1"]
 COLORS = {a: plt.cm.tab10(i) for i, a in enumerate(ACT_ORDER)}
-MIN_RATE_SPECTRAL = 15.0   # pkt/s – poniżej nie liczymy widm (oddech, Doppler)
 
 
 def _mad_sigma(x):
@@ -363,118 +362,6 @@ def analyze_static(recs, base, out):
                     posture.append({"room": room, "session": s1, "a": a1, "b": a2,
                                     "dissimilarity": _f(1 - np.corrcoef(p1, p2)[0, 1], 5)})
     return {"rows": rows, "posture_pairs": posture, "figures": figs}
-
-
-# ====================================================================== 5. oddech i tętno
-def vital_signs(s, trim=0.5):
-    if s is None or _rate(s) < MIN_RATE_SPECTRAL or s.n < 100:
-        return None
-    a, _ = dsp.clean_amp(s)
-    m = (s.t > s.t[0] + trim) & (s.t < s.t[-1] - trim)
-    t, a = s.t[m], a[m]
-    a = dsp.detrend_cols(t, a)
-    T = t[-1] - t[0]
-    f_all = np.linspace(0.08, 5.0, 1200)
-    f_sc = np.linspace(0.08, 5.0, 250)          # zgrubna siatka do wyboru podnośnych
-    score = []
-    for j in range(a.shape[1]):
-        p = dsp.lomb(t, a[:, j], f_sc)
-        score.append(p[(f_sc >= 0.1) & (f_sc <= 0.7)].max() / max(np.median(p), 1e-12))
-    sel = np.argsort(score)[-max(5, int(0.4 * a.shape[1])):]
-    pcs, _, var = dsp.pca(a[:, sel], 3)
-    best = None
-    for k in range(pcs.shape[1]):
-        p = dsp.lomb(t, pcs[:, k], f_all)
-        fb, qb = dsp.peak_interp(f_all, p, 0.1, 0.7)
-        if best is None or qb > best[1]:
-            best = (fb, qb, k, p)
-    fb, qb, kb, pb = best
-
-    # autokorelacja na równej siatce – druga, niezależna miara okresu oddechu
-    tn, x, _ = dsp.resample(t, pcs[:, kb], 20.0)
-    x = dsp.butter_filter(x - x.mean(), 20.0, lo=0.08, hi=0.8, order=2)
-    ac = np.correlate(x, x, "full")[len(x) - 1:]
-    ac /= max(ac[0], 1e-12)
-    lo_l, hi_l = int(1.3 * 20), min(len(ac) - 1, int(0.75 * len(x)))
-    fb_ac = np.nan
-    if hi_l > lo_l:
-        pk, _ = signal.find_peaks(ac[lo_l:hi_l])
-        if len(pk):
-            fb_ac = 20.0 / (pk[np.argmax(ac[lo_l:hi_l][pk])] + lo_l)
-
-    # tętno: pasmo 0.8–2.2 Hz po odfiltrowaniu oddechu, z wykluczeniem harmonicznych oddechu
-    tn, xa, _ = dsp.resample(t, a, 20.0)
-    xh = dsp.butter_filter(xa, 20.0, lo=0.8, hi=2.5, order=3)
-    f_h = np.linspace(0.7, 2.6, 800)
-    sc_h = []
-    for j in range(xh.shape[1]):
-        f, p = signal.periodogram(xh[:, j], 20.0, nfft=4096)
-        mm = (f >= 0.8) & (f <= 2.2)
-        sc_h.append(p[mm].max() / max(np.median(p[mm]), 1e-12))
-    selh = np.argsort(sc_h)[-max(5, int(0.4 * xh.shape[1])):]
-    pch, _, _ = dsp.pca(xh[:, selh], 2)
-    f, p = signal.periodogram(pch[:, 0], 20.0, nfft=4096)
-    p = np.interp(f_h, f, p)
-    excl = np.zeros_like(f_h, bool)
-    if np.isfinite(fb):
-        for h in (2, 3, 4):
-            excl |= np.abs(f_h - h * fb) < 0.06
-    p_ex = np.where(excl, 0, p)
-    fh, qh = dsp.peak_interp(f_h, p_ex, 0.8, 2.2)
-    return {"breath_hz": fb, "breath_bpm": fb * 60, "breath_quality": qb, "breath_pc": kb,
-            "breath_bpm_autocorr": fb_ac * 60 if np.isfinite(fb_ac) else np.nan,
-            "heart_bpm": fh * 60, "heart_quality": qh, "duration": T,
-            "resolution_bpm": 60 / T, "f": f_all, "p": pb, "f_h": f_h, "p_h": p_ex,
-            "pc": pcs[:, kb], "t": t}
-
-
-def analyze_vitals(recs, motion_rows, out):
-    rows, vs = [], {}
-    mot = {(q["rec"], q["link"]): q.get("motion_ratio") for q in motion_rows}
-    empty_q = {}
-    for r in recs:
-        for link in LINKS:
-            v = vital_signs(r.streams.get(link))
-            if v is None:
-                continue
-            vs[(r.name, link)] = v
-            if r.activity == "pusty":
-                empty_q[(r.session, link)] = v["breath_quality"]
-    for (name, link), v in vs.items():
-        r = next(x for x in recs if x.name == name)
-        mr = mot.get((name, link))
-        eq = empty_q.get((r.session, link))
-        rows.append({"rec": name, "room": r.room, "activity": r.activity, "link": link,
-                     "breath_bpm": _f(v["breath_bpm"], 1), "breath_bpm_autocorr": _f(v["breath_bpm_autocorr"], 1),
-                     "breath_quality": _f(v["breath_quality"], 1),
-                     "breath_quality_vs_empty": _f(v["breath_quality"] / eq, 2) if eq else None,
-                     "heart_bpm": _f(v["heart_bpm"], 0), "heart_quality": _f(v["heart_quality"], 1),
-                     "resolution_bpm": _f(v["resolution_bpm"], 1), "motion_ratio": mr,
-                     "reliable": bool(r.activity in ("stoi", "siedzi", "tetno") and (mr is None or mr < 3))})
-
-    static = [r for r in recs if r.activity in ("pusty", "stoi", "siedzi", "tetno") and (r.name, PRIMARY) in vs]
-    fig, axes = plt.subplots(len(static), 3, figsize=(15, 2.2 * len(static)), squeeze=False)
-    for i, r in enumerate(static):
-        v = vs[(r.name, PRIMARY)]
-        axes[i, 0].plot(v["t"], v["pc"], color=COLORS[r.activity])
-        axes[i, 0].set_ylabel(r.name, fontsize=8)
-        axes[i, 1].plot(v["f"] * 60, v["p"], color=COLORS[r.activity])
-        axes[i, 1].axvline(v["breath_bpm"], color="r", ls=":")
-        axes[i, 1].set_xlim(4, 60)
-        axes[i, 1].text(0.98, 0.85, f"{v['breath_bpm']:.1f}/min  Q={v['breath_quality']:.0f}",
-                        transform=axes[i, 1].transAxes, ha="right", fontsize=8)
-        axes[i, 2].plot(v["f_h"] * 60, v["p_h"], color=COLORS[r.activity])
-        axes[i, 2].axvline(v["heart_bpm"], color="r", ls=":")
-        axes[i, 2].text(0.98, 0.85, f"{v['heart_bpm']:.0f}/min  Q={v['heart_quality']:.0f}",
-                        transform=axes[i, 2].transAxes, ha="right", fontsize=8)
-    axes[0, 0].set_title("składowa PCA z najsilniejszym oddechem")
-    axes[0, 1].set_title("widmo Lomba-Scargle'a – oddech [/min]")
-    axes[0, 2].set_title("widmo 0.8–2.2 Hz – tętno [/min] (bez harmonicznych oddechu)")
-    axes[-1, 0].set_xlabel("czas [s]")
-    axes[-1, 1].set_xlabel("oddechy / min")
-    axes[-1, 2].set_xlabel("uderzenia / min")
-    fig_name = _save(fig, out, "08_vital_signs.png")
-    return {"rows": rows, "figures": [fig_name]}
 
 
 # ====================================================================== 6. Doppler / chodzenie
