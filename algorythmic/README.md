@@ -46,20 +46,29 @@ sali już nie pasowała.
 ```
 
 Panel otwiera się sam pod `http://127.0.0.1:8000` (`--panel 8080`: inny port, `--bez-przegladarki`: bez otwierania).
-Obraz z kamery laptopa (przycisk „Włącz kamerę”) jest pokazany w pięciu blokach, po jednym na scenariusz:
+Obraz z kamery laptopa (przycisk „Włącz kamerę”) jest pokazany w sześciu blokach, każdy przypisany do jednego
+pomieszczenia na schemacie:
 
-| blok | ALARM, gdy | gaśnie |
-|---|---|---|
-| Wejście na kartę | w ciągu 15 s od odbicia karty pojawi się więcej niż jedna osoba w ruchu albo zdarzenie „weszło więcej niż jedna osoba”; opcjonalnie wejście do pustej sali bez karty | po 20 s albo po potwierdzeniu |
-| Pomieszczenie zadymione | dym włączony i ktoś jest w sali (CSI nie potrzebuje widoczności; obraz w bloku jest wtedy „zadymiony”) | 5 s po ustaniu warunku |
-| Strefa zamknięta | strefa zamknięta (przełącznik albo `--godziny-zamkniecia 22:00-06:00`) i ktoś jest w sali | 5 s po ustaniu warunku |
-| Wzmożony ruch | flaga „wzmożony ruch” | 5 s po ustaniu warunku |
-| Anomalie | każda nowa anomalia (skok kanału, RSSI, brak danych, zmiana otoczenia…) | po 20 s albo po potwierdzeniu |
+| kamera / pomieszczenie | scenariusz | poziom | kiedy | gaśnie |
+|---|---|---|---|---|
+| K1 Hol wejściowy | wejście na kartę | ALARM | w ciągu 15 s od odbicia karty pojawi się więcej niż jedna osoba w ruchu; opcjonalnie wejście do pustej sali bez karty | po 20 s albo po potwierdzeniu |
+| K2 Magazyn | zadymienie | ALARM | dym włączony i ktoś jest w sali (obraz w bloku jest wtedy „zadymiony”) | 5 s po ustaniu warunku |
+| K3 Serwerownia | strefa zamknięta | ALARM | strefa zamknięta (przełącznik albo `--godziny-zamkniecia 22:00-06:00`) i ktoś jest w sali | 5 s po ustaniu warunku |
+| K4 Open space | wzmożony ruch | ostrzeżenie | flaga „wzmożony ruch” | 5 s po ustaniu warunku |
+| K5 Laboratorium | anomalie | ostrzeżenie | każda nowa anomalia | po 20 s albo po potwierdzeniu |
+| K6 Korytarz | kamera kontrolna | – | nic (obraz porównawczy) | – |
 
-Potwierdzony alarm warunkowy milknie, dopóki warunek nie ustąpi. Nowy alarm daje sygnał dźwiękowy (po pierwszym
-kliknięciu na stronie). Z boku są: flagi CSI, paski ruchu, energii i zmiany kanału z progami, postęp kalibracji
-i dziennik. Przyciski do prezentacji: „Odbij kartę”, „Dym”, „Strefa” (wg godzin / zamknięta / otwarta),
-„Wejście bez karty” i „Potwierdź wszystkie alarmy”. Panel nie potrzebuje internetu.
+**Alarm:** czerwona pulsująca ramka, mały znak ⚠ w nagłówku bloku, plakietka z godziną i sygnał dźwiękowy.
+**Ostrzeżenie:** tylko żółta ramka i plakietka, bez dźwięku. Potwierdzony alarm warunkowy milknie, dopóki
+warunek nie ustąpi.
+
+**Schemat pomieszczeń:** każde pomieszczenie ma kolor swojej kamery (zielony: spokój, żółty: ostrzeżenie,
+czerwony: alarm). Kliknięcie pomieszczenia albo bloku otwiera obraz z kamery w okienku, które zamyka się
+krzyżykiem, klawiszem Esc albo kliknięciem obok.
+
+Z boku są też: flagi CSI, paski ruchu, energii i zmiany kanału z progami, postęp kalibracji, przyciski do
+prezentacji („Odbij kartę”, „Dym”, „Strefa” wg godzin / zamknięta / otwarta, „Wejście bez karty”,
+„Potwierdź wszystkie”) i dziennik. Panel nie potrzebuje internetu.
 
 Te same akcje są dostępne przez API (np. dla prawdziwego czytnika kart):
 `curl -X POST http://127.0.0.1:8000/api/karta`, `…/api/dym?stan=1`, `…/api/strefa?stan=1|0|auto`,

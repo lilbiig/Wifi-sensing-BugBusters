@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CSI · panel bezpieczeństwa</title>
 <style>
-:root{--bg:#0d1014;--panel:#151a20;--line:#262d36;--ink:#e8ecf1;--mute:#8b95a3;--ok:#3ccf8e;--alarm:#ff3b3b;--warn:#ffb020;--accent:#4aa8ff}
+:root{--bg:#0d1014;--panel:#151a20;--line:#262d36;--ink:#e8ecf1;--mute:#8b95a3;--ok:#36b37e;--warn:#ffb020;--alarm:#ff3b3b;--accent:#4aa8ff}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:hidden}
@@ -14,57 +14,76 @@ header h1{font-size:19px;margin:0;font-weight:650;letter-spacing:-.01em}
 .clock{font-variant-numeric:tabular-nums;font-size:19px;font-weight:600}
 .pill{padding:4px 10px;border-radius:999px;background:#1d242d;color:var(--mute);font-size:13px;white-space:nowrap}
 .pill.live{color:var(--ok)}.pill.off{color:var(--alarm)}
+.summary{font-size:13px;font-weight:650}
 .links{color:var(--mute);font-size:13px;margin-left:auto}
 .links b{color:var(--ink);font-variant-numeric:tabular-nums}
-main{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;padding:16px 20px}
-.tiles{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:14px;align-content:start}
-.tile{grid-column:span 2;position:relative;background:#000;border:2px solid var(--line);border-radius:12px;overflow:hidden;aspect-ratio:16/10}
-.tile:nth-child(4),.tile:nth-child(5){grid-column:span 3;aspect-ratio:24/10}
-.tile video,.tile .ph{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.tile .ph{background:radial-gradient(circle at 30% 20%,#1c2430,#07090c);display:grid;place-items:center;color:var(--mute);font-size:14px}
-.smoke{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity 1s;background:radial-gradient(ellipse at 30% 70%,rgba(190,190,190,.85),rgba(120,120,120,.6) 45%,rgba(80,80,80,.75));}
-.tile.dym .smoke{opacity:1}.tile.dym video{filter:blur(6px) grayscale(.7) brightness(.8)}
-.top{position:absolute;left:0;right:0;top:0;display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:10px 12px;background:linear-gradient(rgba(0,0,0,.75),transparent)}
-.top h2{margin:0;font-size:16px;font-weight:650}
+main{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:16px;padding:16px 20px}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-content:start}
+.tile{position:relative;background:#000;border:3px solid var(--ok);border-radius:12px;overflow:hidden;aspect-ratio:16/10;cursor:pointer}
+.tile video,.ph{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.ph{background:radial-gradient(circle at 30% 20%,#1c2430,#07090c);display:grid;place-items:center;color:var(--mute);font-size:14px}
+.smoke{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity 1s;background:radial-gradient(ellipse at 30% 70%,rgba(190,190,190,.85),rgba(120,120,120,.6) 45%,rgba(80,80,80,.75))}
+.dym .smoke{opacity:1}.dym video{filter:blur(6px) grayscale(.7) brightness(.8)}
+.top{position:absolute;left:0;right:0;top:0;display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:9px 11px;background:linear-gradient(rgba(0,0,0,.78),transparent)}
+.top h2{margin:0;font-size:15px;font-weight:650;display:flex;align-items:center;gap:7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .top p{margin:2px 0 0;font-size:12.5px;color:#c9d1db}
-.badge{padding:4px 10px;border-radius:6px;font-size:12px;font-weight:700;letter-spacing:.04em;background:rgba(60,207,142,.18);color:var(--ok);white-space:nowrap}
-.bottom{position:absolute;left:0;right:0;bottom:0;padding:10px 12px;background:linear-gradient(transparent,rgba(0,0,0,.85));display:flex;justify-content:space-between;align-items:flex-end;gap:10px}
-.bottom .detail{font-size:14px}
-.tile.alarm{border-color:var(--alarm);animation:pulse 1s infinite}
-.tile.alarm .badge{background:var(--alarm);color:#fff}
-.tile.alarm .bottom .detail{color:#fff;font-weight:650}
-.alarmtext{position:absolute;inset:0;display:none;place-items:center;pointer-events:none}
-.tile.alarm .alarmtext{display:grid}
-.alarmtext span{background:rgba(255,59,59,.88);color:#fff;font-weight:800;font-size:clamp(18px,2.4vw,30px);padding:6px 18px;border-radius:8px;letter-spacing:.06em}
-@keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(255,59,59,.0)}50%{box-shadow:0 0 0 6px rgba(255,59,59,.45)}}
+.cam{font-size:11px;font-weight:700;color:#0d1014;background:#c9d1db;border-radius:4px;padding:1px 5px}
+.badge{flex:none;padding:3px 9px;border-radius:6px;font-size:11.5px;font-weight:700;letter-spacing:.03em;white-space:nowrap;background:rgba(54,179,126,.2);color:var(--ok)}
+.bottom{position:absolute;left:0;right:0;bottom:0;padding:9px 11px;background:linear-gradient(transparent,rgba(0,0,0,.85));display:flex;justify-content:space-between;align-items:flex-end;gap:10px}
+.detail{font-size:13.5px}
+.sign{display:none;width:26px;height:26px;flex:none}
+.st-alarm{border-color:var(--alarm);animation:pulse 1s infinite}
+.st-alarm .badge{background:var(--alarm);color:#fff}
+.st-alarm .sign{display:block;animation:blink 1s steps(2) infinite}
+.st-alarm .detail{color:#fff;font-weight:650}
+.st-warn{border-color:var(--warn)}
+.st-warn .badge{background:rgba(255,176,32,.22);color:var(--warn)}
+.st-ctrl{border-color:#4b5563}.st-ctrl .badge{background:#1d242d;color:var(--mute)}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(255,59,59,0)}50%{box-shadow:0 0 0 5px rgba(255,59,59,.45)}}
+@keyframes blink{50%{opacity:.25}}
 button{font:600 14px system-ui,sans-serif;color:var(--ink);background:#222a34;border:1px solid #333d49;border-radius:8px;padding:9px 12px;cursor:pointer;min-height:40px}
 button:hover{background:#2a3440}button.on{background:var(--warn);color:#111;border-color:var(--warn)}
 button.danger{background:var(--alarm);border-color:var(--alarm);color:#fff}
-button.small{min-height:32px;padding:5px 10px;font-size:13px}
+button.small{min-height:30px;padding:4px 10px;font-size:12.5px}
 aside{display:flex;flex-direction:column;gap:14px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
 .card h3{margin:0 0 10px;font-size:14px;color:var(--mute);font-weight:600}
+#plan svg{width:100%;height:auto;display:block}
+#plan .room{cursor:pointer}
+#plan .room rect{stroke-width:2.5;transition:fill .3s}
+#plan .room:hover rect{filter:brightness(1.3)}
+#plan text{font:600 11.5px system-ui,sans-serif;fill:#e8ecf1;pointer-events:none}
+#plan text.sub{font-weight:500;font-size:10px;fill:#c9d1db}
+.legend{display:flex;gap:14px;font-size:12px;color:var(--mute);margin-top:8px}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:-1px}
 .flags{display:flex;flex-wrap:wrap;gap:6px}
 .flag{padding:5px 10px;border-radius:999px;background:#1d242d;color:#5d6773;font-size:13px}
 .flag.on{background:rgba(74,168,255,.18);color:var(--accent);font-weight:650}
-.flag.on.empty{background:rgba(60,207,142,.18);color:var(--ok)}
-.flag.on.hot{background:rgba(255,59,59,.2);color:var(--alarm)}
-.meter{display:grid;grid-template-columns:110px minmax(0,1fr) 70px;gap:8px;align-items:center;font-size:13px;margin-top:8px}
+.flag.on.empty{background:rgba(54,179,126,.18);color:var(--ok)}
+.flag.on.hot{background:rgba(255,176,32,.2);color:var(--warn)}
+.meter{display:grid;grid-template-columns:110px minmax(0,1fr) 64px;gap:8px;align-items:center;font-size:13px;margin-top:8px}
 .track{position:relative;height:10px;background:#1d242d;border-radius:5px;overflow:hidden}
 .track i{position:absolute;left:0;top:0;bottom:0;background:var(--accent);border-radius:5px;transition:width .4s}
 .track b{position:absolute;top:-2px;bottom:-2px;width:2px;background:#fff7}
 .meter .v{text-align:right;font-variant-numeric:tabular-nums;color:var(--mute)}
+.calib{display:none}.calib.on{display:block}.calib .track i{background:var(--warn)}
 .controls{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .controls .wide{grid-column:span 2}
-.log{list-style:none;margin:0;padding:0;max-height:330px;overflow:auto;font-size:13.5px}
+.log{list-style:none;margin:0;padding:0;max-height:260px;overflow:auto;font-size:13.5px}
 .log li{display:grid;grid-template-columns:62px minmax(0,1fr);gap:8px;padding:7px 0;border-top:1px solid var(--line)}
 .log time{color:var(--mute);font-variant-numeric:tabular-nums}
-.log .alarm b{color:var(--alarm)}.log .info{color:var(--mute)}.log .zdarzenie b{color:var(--warn)}
-.calib{display:none;margin-top:6px}
-.calib.on{display:block}
-.calib .track i{background:var(--warn)}
-@media(max-width:1100px){main{grid-template-columns:minmax(0,1fr)}.tile,.tile:nth-child(4),.tile:nth-child(5){grid-column:span 3;aspect-ratio:16/10}}
-@media(max-width:640px){.tile,.tile:nth-child(4),.tile:nth-child(5){grid-column:span 6;aspect-ratio:16/10}}
+.log .alarm b{color:var(--alarm)}.log .ostrzezenie b{color:var(--warn)}.log .info{color:var(--mute)}.log .zdarzenie b{color:var(--accent)}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.72);display:none;place-items:center;padding:24px;z-index:10}
+.modal.open{display:grid}
+.mbox{width:min(1100px,94vw);background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.mhead{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.mhead h2{margin:0;font-size:18px;flex:1}
+.mview{position:relative;aspect-ratio:16/9;background:#000;border:4px solid var(--ok)}
+.mfoot{padding:10px 16px;font-size:14px;color:#c9d1db}
+.close{font-size:20px;line-height:1;width:40px;padding:0}
+@media(max-width:1200px){main{grid-template-columns:minmax(0,1fr)}aside{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}}
+@media(max-width:760px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:500px){.tiles{grid-template-columns:minmax(0,1fr)}}
 </style>
 </head>
 <body>
@@ -73,11 +92,21 @@ aside{display:flex;flex-direction:column;gap:14px}
   <span class="clock" id="clock">--:--:--</span>
   <span class="pill" id="mode">łączenie…</span>
   <span class="pill" id="conn">brak połączenia</span>
+  <span class="summary" id="summary"></span>
   <span class="links" id="links"></span>
 </header>
 <main>
   <section class="tiles" id="tiles"></section>
   <aside>
+    <div class="card" id="plan">
+      <h3>Schemat pomieszczeń (kliknij, aby zobaczyć kamerę)</h3>
+      <svg viewBox="0 0 360 262" role="img" aria-label="Schemat pomieszczeń">
+        <g id="rooms"></g>
+        <rect x="40" y="258" width="40" height="5" fill="#0d1014"/>
+        <text x="60" y="254" text-anchor="middle" class="sub">drzwi · czytnik kart</text>
+      </svg>
+      <div class="legend"><span><i style="background:var(--ok)"></i>spokój</span><span><i style="background:var(--warn)"></i>ostrzeżenie</span><span><i style="background:var(--alarm)"></i>alarm</span></div>
+    </div>
     <div class="card">
       <h3>Stan sali (CSI)</h3>
       <div class="flags" id="flags"></div>
@@ -92,7 +121,7 @@ aside{display:flex;flex-direction:column;gap:14px}
         <button id="smoke">Dym: wył.</button>
         <button id="zone">Strefa: wg godzin</button>
         <button id="nocard">Wejście bez karty: wył.</button>
-        <button id="ack" class="danger wide">Potwierdź wszystkie alarmy</button>
+        <button id="ack" class="danger wide">Potwierdź wszystkie</button>
       </div>
     </div>
     <div class="card">
@@ -101,41 +130,61 @@ aside{display:flex;flex-direction:column;gap:14px}
     </div>
   </aside>
 </main>
+<div class="modal" id="modal" role="dialog" aria-modal="true">
+  <div class="mbox">
+    <div class="mhead"><h2 id="mtitle"></h2><span class="badge" id="mbadge"></span><button class="close" id="mclose" aria-label="Zamknij">×</button></div>
+    <div class="mview" id="mview"><div class="ph">kamera wyłączona – użyj „Włącz kamerę”</div><video muted playsinline></video><div class="smoke"></div></div>
+    <div class="mfoot" id="mfoot"></div>
+  </div>
+</div>
 <script>
 {
-const ORDER=["wejscie_karta","zadymienie","strefa_zamknieta","wzmozony_ruch","anomalie"];
+const ORDER=["wejscie_karta","zadymienie","strefa_zamknieta","wzmozony_ruch","anomalie","kontrolna"];
+const RECTS=[["zadymienie",2,2,116,104],["strefa_zamknieta",122,2,116,104],["anomalie",242,2,116,104],
+             ["kontrolna",2,110,356,44],["wejscie_karta",2,158,126,100],["wzmozony_ruch",132,158,226,100]];
+const COL={ok:"#36b37e",warn:"#ffb020",alarm:"#ff3b3b",ctrl:"#6b7280"};
 const FLAGS=[["nikogo_nie_ma","nikogo nie ma","empty"],["ktos_jest","ktoś jest",""],["ktos_idzie","ktoś idzie",""],
   ["wiecej_niz_jedna_osoba","więcej niż 1 osoba",""],["idzie_wiecej_niz_jedna","idzie więcej niż 1",""],["wzmozony_ruch","wzmożony ruch","hot"]];
+const SIGN='<svg class="sign" viewBox="0 0 24 24"><path d="M12 2 23 21H1z" fill="#ff3b3b" stroke="#fff" stroke-width="1.5"/><rect x="11" y="8" width="2" height="7" fill="#fff"/><rect x="11" y="17" width="2" height="2" fill="#fff"/></svg>';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let stream=null,state=null,lastAlarmKeys=new Set(),audio=null;
+const lvl=b=>!b?"ok":b.status==="ALARM"?"alarm":b.status==="OSTRZEŻENIE"?"warn":"ok";
+let stream=null,state=null,lastAlarms=new Set(),audio=null,modalKey=null;
 
-$("tiles").innerHTML=ORDER.map(k=>`<div class="tile" id="t-${k}">
+$("tiles").innerHTML=ORDER.map((k,i)=>`<div class="tile" id="t-${k}" data-open="${k}">
   <div class="ph">kamera wyłączona</div><video muted playsinline></video><div class="smoke"></div>
-  <div class="alarmtext"><span>ALARM</span></div>
-  <div class="top"><div><h2></h2><p></p></div><span class="badge">CZUWANIE</span></div>
+  <div class="top"><div><h2>${SIGN}<span class="cam">K${i+1}</span><span class="name"></span></h2><p></p></div><span class="badge">OK</span></div>
   <div class="bottom"><span class="detail"></span>${k==="wejscie_karta"?'<button class="small" data-act="card">Odbij kartę</button>':''}<button class="small ackbtn" data-blok="${k}" hidden>Potwierdź</button></div>
 </div>`).join("");
+$("rooms").innerHTML=RECTS.map(([k,x,y,w,h])=>{const i=ORDER.indexOf(k)+1;
+  return `<g class="room" data-open="${k}" id="r-${k}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6"/>
+  <text x="${x+w/2}" y="${y+h/2-3}" text-anchor="middle" class="rname"></text><text x="${x+w/2}" y="${y+h/2+12}" text-anchor="middle" class="sub">kamera K${i}</text></g>`}).join("");
 
-const post=(path)=>fetch(path,{method:"POST"}).catch(()=>{});
+const post=p=>fetch(p,{method:"POST"}).catch(()=>{});
+function openModal(k){modalKey=k;$("modal").classList.add("open");attach();render(state)}
+function closeModal(){modalKey=null;$("modal").classList.remove("open")}
 document.addEventListener("click",e=>{
-  const b=e.target.closest("button");if(!b)return;
-  if(b.dataset.act==="card")post("/api/karta");
-  if(b.dataset.blok)post("/api/potwierdz?blok="+b.dataset.blok);
+  const b=e.target.closest("button");
+  if(b){if(b.dataset.act==="card")post("/api/karta");if(b.dataset.blok)post("/api/potwierdz?blok="+b.dataset.blok);if(b.id==="mclose")closeModal();return}
+  if(e.target===$("modal"))return closeModal();
+  const o=e.target.closest("[data-open]");if(o&&!e.target.closest(".modal"))openModal(o.dataset.open);
 });
+document.addEventListener("keydown",e=>{if(e.key==="Escape")closeModal()});
 $("card").onclick=()=>post("/api/karta");
 $("ack").onclick=()=>post("/api/potwierdz?blok=wszystkie");
 $("smoke").onclick=()=>post("/api/dym?stan="+(state&&state.wejscia.dym?0:1));
 $("nocard").onclick=()=>post("/api/bez_karty?stan="+(state&&state.wejscia.bez_karty?0:1));
 $("zone").onclick=()=>{const z=state?state.wejscia.strefa:"auto";post("/api/strefa?stan="+(z==="auto"?1:z===true?0:"auto"))};
+function attach(){
+  document.querySelectorAll("video").forEach(v=>{v.srcObject=stream;if(stream)v.play().catch(()=>{})});
+  document.querySelectorAll(".ph").forEach(p=>p.hidden=!!stream);
+}
 $("cam").onclick=async()=>{
   try{
     if(!audio)audio=new (window.AudioContext||window.webkitAudioContext)();
     if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
     else stream=await navigator.mediaDevices.getUserMedia({video:{width:1280,height:720},audio:false});
-    document.querySelectorAll(".tile video").forEach(v=>{v.srcObject=stream;if(stream)v.play()});
-    document.querySelectorAll(".tile .ph").forEach(p=>p.hidden=!!stream);
-    $("cam").textContent=stream?"Wyłącz kamerę":"Włącz kamerę";
+    attach();$("cam").textContent=stream?"Wyłącz kamerę":"Włącz kamerę";
   }catch(err){$("cam").textContent="Kamera niedostępna: "+err.name}
 };
 function beep(){
@@ -144,54 +193,66 @@ function beep(){
   g.gain.setValueAtTime(.08,audio.currentTime);g.gain.exponentialRampToValueAtTime(.0001,audio.currentTime+.5);
   o.connect(g).connect(audio.destination);o.start();o.stop(audio.currentTime+.5);
 }
-function meter(name,val,max,marks,fmt){
+function meter(name,val,max,marks,txt){
   const p=v=>Math.max(0,Math.min(100,v/max*100));
-  return `<div class="meter"><span>${name}</span><div class="track"><i style="width:${p(val||0)}%"></i>${marks.map(m=>`<b style="left:${p(m)}%"></b>`).join("")}</div><span class="v">${fmt(val||0)}</span></div>`;
+  return `<div class="meter"><span>${name}</span><div class="track"><i style="width:${p(val||0)}%"></i>${marks.map(m=>`<b style="left:${p(m)}%"></b>`).join("")}</div><span class="v">${txt}</span></div>`;
 }
-const lg=v=>Math.log10(Math.max(1,v));
+const lg=v=>Math.log10(Math.max(1,v||1));
+function badgeText(b,k){if(k==="kontrolna")return"KONTROLNA";return b.status==="ALARM"?"ALARM "+b.od:b.status==="OSTRZEŻENIE"?"OSTRZEŻENIE "+b.od:"OK"}
 function render(s){
-  state=s;
+  if(!s)return;state=s;
   $("clock").textContent=s.czas||"--:--:--";
   $("mode").textContent="podstawa: "+(s.mode||"–");
-  const calib=s.kalibracja;
-  $("calib").classList.toggle("on",!!calib);
+  const calib=s.kalibracja;$("calib").classList.toggle("on",!!calib);
   if(calib){$("calibbar").style.width=(100*(1-calib.zostalo/calib.razem))+"%";$("calibtxt").textContent=calib.zostalo.toFixed(0)+" s"}
   $("links").innerHTML=Object.entries(s.lacza||{}).map(([k,v])=>`${esc(k)} <b>${v}</b>/s`).join(" &nbsp; ");
   $("flags").innerHTML=FLAGS.map(([k,n,c])=>`<span class="flag ${s.flagi&&s.flagi[k]?"on "+c:""}">${n}</span>`).join("");
   const c=s.cechy||{},pr=s.progi||{};
-  $("meters").innerHTML=meter("ruch",c.ruch,1,[pr.obecnosc_ruch,pr.ruch],v=>(100*v).toFixed(0)+"%")+
-    meter("energia ruchu",lg(c.energia),lg(30),[lg(pr.wiele_osob),lg(pr.wzmozony)],()=>(c.energia||0).toFixed(1)+"×")+
-    meter("zmiana kanału",lg(c.zmiana_kanalu),lg(300),[lg(pr.zmiana_kanalu)],()=>(c.zmiana_kanalu||0).toFixed(0)+"×");
+  $("meters").innerHTML=meter("ruch",c.ruch,1,[pr.obecnosc_ruch,pr.ruch],(100*(c.ruch||0)).toFixed(0)+"%")+
+    meter("energia ruchu",lg(c.energia),lg(30),[lg(pr.wiele_osob),lg(pr.wzmozony)],(c.energia||0).toFixed(1)+"×")+
+    meter("zmiana kanału",lg(c.zmiana_kanalu),lg(300),[lg(pr.zmiana_kanalu)],(c.zmiana_kanalu||0).toFixed(0)+"×");
   const w=s.wejscia||{};
   $("smoke").textContent="Dym: "+(w.dym?"WŁĄCZONY":"wył.");$("smoke").classList.toggle("on",!!w.dym);
   $("zone").textContent="Strefa: "+(w.strefa==="auto"?"wg godzin"+(w.strefa_zamknieta?" (zamknięta)":""):w.strefa?"ZAMKNIĘTA":"otwarta");
   $("zone").classList.toggle("on",!!w.strefa_zamknieta);
   $("nocard").textContent="Wejście bez karty: "+(w.bez_karty?"alarm":"wył.");$("nocard").classList.toggle("on",!!w.bez_karty);
-  const now=new Set();
+  const alarms=new Set();let na=0,nw=0;
   for(const k of ORDER){
     const b=(s.bloki||{})[k];if(!b)continue;
-    const el=$("t-"+k),alarm=b.status==="ALARM";
-    if(alarm)now.add(k+b.od);
-    el.classList.toggle("alarm",alarm);
-    el.classList.toggle("dym",k==="zadymienie"&&!!w.dym);
-    el.querySelector("h2").textContent=b.tytul;
-    el.querySelector("p").textContent=b.opis;
-    el.querySelector(".badge").textContent=alarm?"ALARM od "+b.od:"CZUWANIE";
+    const L=k==="kontrolna"?"ctrl":lvl(b);
+    if(L==="alarm"){alarms.add(k+b.od);na++}if(L==="warn")nw++;
+    const el=$("t-"+k);
+    el.className="tile st-"+L+(k==="zadymienie"&&w.dym?" dym":"");
+    el.querySelector(".name").textContent=b.pomieszczenie;
+    el.querySelector("p").textContent=b.tytul;
+    el.querySelector(".badge").textContent=badgeText(b,k);
     el.querySelector(".detail").textContent=b.detail||"";
-    el.querySelector(".ackbtn").hidden=!alarm;
+    el.querySelector(".ackbtn").hidden=!(L==="alarm"||L==="warn");
+    const r=$("r-"+k);
+    r.querySelector("rect").setAttribute("fill",COL[L]+(L==="alarm"?"cc":L==="warn"?"aa":"55"));
+    r.querySelector("rect").setAttribute("stroke",COL[L]);
+    r.querySelector(".rname").textContent=b.pomieszczenie;
   }
-  for(const k of now)if(!lastAlarmKeys.has(k)){beep();break}
-  lastAlarmKeys=now;
+  $("summary").innerHTML=(na?`<span style="color:var(--alarm)">alarmy: ${na}</span> `:"")+(nw?`<span style="color:var(--warn)">ostrzeżenia: ${nw}</span>`:"")||'<span style="color:var(--ok)">wszystko w porządku</span>';
+  for(const k of alarms)if(!lastAlarms.has(k)){beep();break}
+  lastAlarms=alarms;
+  if(modalKey){
+    const b=s.bloki[modalKey],L=modalKey==="kontrolna"?"ctrl":lvl(b);
+    $("mtitle").textContent=`K${ORDER.indexOf(modalKey)+1} · ${b.pomieszczenie} · ${b.tytul}`;
+    $("mbadge").textContent=badgeText(b,modalKey);$("mbadge").style.background=COL[L];$("mbadge").style.color=L==="warn"?"#111":"#fff";
+    $("mview").style.borderColor=COL[L];
+    $("mview").classList.toggle("dym",modalKey==="zadymienie"&&!!w.dym);
+    $("mfoot").textContent=b.opis+" – "+(b.detail||"");
+  }
   $("log").innerHTML=(s.dziennik||[]).map(e=>`<li class="${esc(e.poziom)}"><time>${esc(e.czas)}</time><span><b>${esc(e.tytul)}</b> · ${esc(e.tekst)}</span></li>`).join("")||'<li class="info"><time></time><span>brak wpisów</span></li>';
 }
 async function poll(){
-  try{
-    const r=await fetch("/api/stan",{cache:"no-store"});render(await r.json());
-    $("conn").textContent="połączono";$("conn").className="pill live";
-  }catch(e){$("conn").textContent="brak połączenia z programem";$("conn").className="pill off"}
+  try{const r=await fetch("/api/stan",{cache:"no-store"});render(await r.json());$("conn").textContent="połączono";$("conn").className="pill live"}
+  catch(e){$("conn").textContent="brak połączenia z programem";$("conn").className="pill off"}
   setTimeout(poll,500);
 }
 poll();
+const h=location.hash.match(/^#kamera=(\w+)/);if(h&&ORDER.includes(h[1]))openModal(h[1]);
 }
 </script>
 </body>

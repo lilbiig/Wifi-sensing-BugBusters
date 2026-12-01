@@ -38,7 +38,12 @@ BLOCKS = {
     "strefa_zamknieta": ("Strefa zamknięta", "Obecność w strefie zamkniętej godzinowo"),
     "wzmozony_ruch": ("Wzmożony ruch", "Bieg, szarpanina, gwałtowny ruch"),
     "anomalie": ("Anomalie", "Niezidentyfikowane zmiany sygnału i awarie"),
+    "kontrolna": ("Kamera kontrolna", "Podgląd bez detekcji"),
 }
+ROOMS = {"wejscie_karta": "Hol wejściowy", "zadymienie": "Magazyn", "strefa_zamknieta": "Serwerownia",
+         "wzmozony_ruch": "Open space", "anomalie": "Laboratorium", "kontrolna": "Korytarz"}
+LEVEL = {"wzmozony_ruch": "OSTRZEŻENIE", "anomalie": "OSTRZEŻENIE"}     # pozostałe: ALARM
+ACTIVE = ("ALARM", "OSTRZEŻENIE")
 
 
 def in_hours(ts, ranges):
@@ -141,16 +146,18 @@ class Panel:
         b = self.blocks[block]
         if b["wyciszony"] and not latch:          # potwierdzony alarm warunkowy milczy, aż warunek ustąpi
             return
-        if b["status"] != "ALARM":
+        level = LEVEL.get(block, "ALARM")
+        if b["status"] not in ACTIVE:
             b["alarm_since"] = t
-            self._log(t, block, text)
-            self.new.append((block, text))
-        b.update(status="ALARM", detail=text, until=t + (self.hold_s if latch else 5.0), latched=b["latched"] or latch)
+            self._log(t, block, text, "alarm" if level == "ALARM" else "ostrzezenie")
+            self.new.append((block, text, level))
+        b.update(status=level, detail=text, until=t + (self.hold_s if latch else 5.0), latched=b["latched"] or latch)
 
     def _clear(self, block, by_user=False):
         b = self.blocks[block]
-        if b["status"] == "ALARM":
-            self._log(None, block, "alarm potwierdzony przez operatora" if by_user else "koniec alarmu", "info")
+        if b["status"] in ACTIVE:
+            what = "alarm" if b["status"] == "ALARM" else "ostrzeżenie"
+            self._log(None, block, f"{what} potwierdzone przez operatora" if by_user else f"koniec: {what}", "info")
             if by_user and not b["latched"]:
                 b["wyciszony"] = True
         b.update(status="czuwanie", alarm_since=None, until=None, latched=False)
@@ -164,7 +171,7 @@ class Panel:
         return self.zone_manual if self.zone_manual is not None else (bool(self.closed_hours) and in_hours(t, self.closed_hours))
 
     def update(self, out, eng):
-        """Decyzja silnika -> stan bloków. Zwraca listę nowych alarmów (blok, tekst)."""
+        """Decyzja silnika -> stan bloków. Zwraca listę nowych zgłoszeń (blok, tekst, ALARM|OSTRZEŻENIE)."""
         with self.lock:
             self.new = []
             t, F, f = out["t"], out.get("flags", {}), out.get("features") or {}
@@ -226,7 +233,7 @@ class Panel:
             self.active_anoms = keys
             # wygaszanie: alarmy warunkowe po hold_s bez warunku, zatrzaśnięte po hold_s albo po potwierdzeniu
             for k, b in self.blocks.items():
-                if b["status"] == "ALARM" and b["until"] is not None and t > b["until"]:
+                if b["status"] in ACTIVE and b["until"] is not None and t > b["until"]:
                     self._clear(k)
             # informacja w blokach bez alarmu
             info = {"wejscie_karta": next((f"okno karty: zostało {self.card_window - (t - c[0]):.0f} s" for c in reversed(self.cards)
@@ -234,9 +241,10 @@ class Panel:
                     "zadymienie": ("DYM – " if self.smoke else "") + ("ktoś jest w sali" if present else "sala pusta"),
                     "strefa_zamknieta": ("zamknięta – " if self.zone_closed(t) else "otwarta – ") + ("ktoś jest" if present else "pusto"),
                     "wzmozony_ruch": f"energia ruchu {f.get('energy_ratio_6s') or 0:.1f}× pustej sali",
-                    "anomalie": "; ".join(out.get("anomalies", [])) or "brak"}
+                    "anomalie": "; ".join(out.get("anomalies", [])) or "brak",
+                    "kontrolna": "obraz kontrolny – bez detekcji"}
             for k, b in self.blocks.items():
-                if b["status"] != "ALARM":
+                if b["status"] not in ACTIVE:
                     b["detail"] = info[k]
             return self.new
 
@@ -244,7 +252,7 @@ class Panel:
         with self.lock:
             t = self.view.get("t")
             return {**self.view,
-                    "bloki": {k: {"tytul": BLOCKS[k][0], "opis": BLOCKS[k][1], **{kk: v for kk, v in b.items() if kk != "until"},
+                    "bloki": {k: {"tytul": BLOCKS[k][0], "opis": BLOCKS[k][1], "pomieszczenie": ROOMS[k], **{kk: v for kk, v in b.items() if kk != "until"},
                                   "od": datetime.fromtimestamp(b["alarm_since"]).strftime("%H:%M:%S") if b["alarm_since"] else None}
                               for k, b in self.blocks.items()},
                     "wejscia": {"dym": self.smoke, "strefa": "auto" if self.zone_manual is None else bool(self.zone_manual),

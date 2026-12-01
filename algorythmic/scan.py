@@ -237,9 +237,13 @@ class Dashboard:
         an = (out or {}).get("anomalies") or []
         L += ["", f" {C['b']}Anomalie{C['rst']}"] + ([f"  {C['red']}⚠ {a}{C['rst']}" for a in an] or [f"  {C['grey']}brak{C['rst']}"])
         if self.panel:
-            alarms = [b for b in self.panel.snapshot()["bloki"].values() if b["status"] == "ALARM"]
+            bl = self.panel.snapshot()["bloki"].values()
+            alarms = [b["tytul"] for b in bl if b["status"] == "ALARM"]
+            warns = [b["tytul"] for b in bl if b["status"] == "OSTRZEŻENIE"]
             L += ["", f" {C['b']}Panel{C['rst']} {C['grey']}{self.panel.address}{C['rst']}  "
-                  + (f"{C['red']}{C['b']}ALARM: {', '.join(b['tytul'] for b in alarms)}{C['rst']}" if alarms else f"{C['green']}czuwanie{C['rst']}")]
+                  + (f"{C['red']}{C['b']}ALARM: {', '.join(alarms)}{C['rst']}  " if alarms else "")
+                  + (f"{C['yellow']}ostrzeżenie: {', '.join(warns)}{C['rst']}" if warns else "")
+                  + ("" if alarms or warns else f"{C['green']}czuwanie{C['rst']}")]
         st = sender.status if sender.alive() else f"{C['red']}nadawca esp_workshop zakończył działanie{C['rst']}"
         L += ["", C["grey"] + f" esp_workshop: {st}"[:W] + C["rst"],
               C["grey"] + f" Ctrl+C kończy · raport: {os.path.relpath(self.report_path, ROOT)}"[:W] + C["rst"]]
@@ -318,8 +322,8 @@ def main():
                 out = eng.step(next_hop)
                 printer(out)
                 if panel:
-                    for block, text in panel.update(out, eng):
-                        printer.line(out["t"], f"ALARM [{block}] {text}")
+                    for block, text, level in panel.update(out, eng):
+                        printer.line(out["t"], f"{level} [{block}] {text}")
                 dash.update(out, eng)
                 if dash.started:
                     dash.render(out, eng, src, sender)

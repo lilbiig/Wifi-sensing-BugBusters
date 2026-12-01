@@ -115,8 +115,8 @@ def run(source, eng, printer, panel=None):
                 out = eng.step(next_hop)
                 printer(out)
                 if panel:
-                    for block, text in panel.update(out, eng):
-                        printer.line(out["t"], f"{R}{B}ALARM [{block}] {text}{N}")
+                    for block, text, level in panel.update(out, eng):
+                        printer.line(out["t"], f"{R if level == 'ALARM' else Y}{B}{level} [{block}] {text}{N}")
                 next_hop += E.HOP_S
             if pkt is not None:
                 eng.ingest(pkt)
