@@ -1,0 +1,19 @@
+# Środowisko Pythona do analizy (tworzy je setup_*.sh / ./esp.sh analyze)
+.venv/
+
+# Repo ESP32-CSI-Tool jest klonowane przez setup_*.sh (przypięty commit),
+# a buildy i sdkconfig w środku są generowane z csi.conf
+ESP32-CSI-Tool/
+
+# Skompilowane .bin (./esp.sh build je odtwarza; zawierają SSID/hasło z csi.conf)
+firmware/
+
+# Wyniki analizy (./esp.sh analyze je odtwarza z surowych CSV)
+data/**/dataset.npz
+data/**/dataset_files.json
+data/**/plots/
+
+__pycache__/
+*.pyc
+.DS_Store
+*.tar.gz
