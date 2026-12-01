@@ -30,6 +30,13 @@ CSI_HEADER = ("type,role,mac,rssi,rate,sig_mode,mcs,bandwidth,smoothing,not_soun
 def load_layout(path):
     with open(path) as f:
         lay = json.load(f)
+    return prepare_layout(lay, path)
+
+
+def prepare_layout(lay, path=None):
+    """Walidacja + strefy dla układu wczytanego z pliku albo z kopii w session.json."""
+    lay = dict(lay)
+    lay["nodes"] = [dict(n) for n in lay["nodes"]]
     lay["_path"] = path
     ids = [n["id"] for n in lay["nodes"]]
     if len(ids) != len(set(ids)):
@@ -93,13 +100,19 @@ def link_id(lay_macs, mac, rx):
 # ------------------------------------------------------------------ parsowanie
 def parse_amp(line, n_vals=128):
     """Amplitudy 64 podnośnych z linii CSI_DATA (pary urojona, rzeczywista)."""
+    # sklejone/uszkodzone linie z portu szeregowego (np. dwa CSI_DATA w jednej) -> pomiń
+    if line.count("CSI_DATA") != 1:
+        return None
     m = ARR_RE.search(line)
     if not m:
         return None
     v = m.group(1).split()
     if len(v) < n_vals:
         return None
-    v = [int(x) for x in v[:n_vals]]
+    try:
+        v = [int(x) for x in v[:n_vals]]
+    except ValueError:
+        return None
     return [math.hypot(v[i], v[i + 1]) for i in range(0, n_vals, 2)]
 
 
@@ -119,7 +132,12 @@ def line_rssi(line):
 def list_ports():
     pats = ["/dev/cu.usbserial*", "/dev/cu.SLAB_USBtoUART*", "/dev/cu.wchusbserial*",
             "/dev/cu.usbmodem*", "/dev/ttyUSB*", "/dev/ttyACM*"]
-    return sorted(p for pat in pats for p in glob.glob(pat))
+    ports = sorted(p for pat in pats for p in glob.glob(pat))
+    # macOS z zainstalowanym sterownikiem Silicon Labs pokazuje tę samą płytkę dwa razy
+    # (cu.SLAB_USBtoUART* i cu.usbserial-*) — zostaw jeden zestaw
+    if any("usbserial" in p for p in ports):
+        ports = [p for p in ports if "SLAB_USBtoUART" not in p]
+    return ports
 
 
 def read_mac(port, timeout=20):
@@ -218,14 +236,33 @@ class MultiReader:
                 pass
 
 
+LEGACY_RATE_MBPS = {11: 6, 15: 9, 10: 12, 14: 18, 9: 24, 13: 36, 8: 48, 12: 54}
+
+
+def phy_name(sig_mode, rate, mcs):
+    """Opis prędkości ramki z pól CSI_DATA (sig_mode, rate, mcs)."""
+    if sig_mode == 0:
+        return f"{LEGACY_RATE_MBPS.get(rate, '?')} Mb/s (11g)" if rate in LEGACY_RATE_MBPS else f"11b/kod {rate}"
+    return f"MCS{mcs} (11n)"
+
+
 def survey(reader, seconds=3.0):
-    """Zlicza pakiety per (rx, mac) przez `seconds`. Zwraca {(rx, mac): pkt/s}."""
+    """Zlicza pakiety per (rx, mac) przez `seconds`. Zwraca {(rx, mac): pkt/s}.
+    Najczęstsza prędkość nadawania per (rx, mac) trafia do survey.phy."""
     reader.get_all()
     time.sleep(seconds)
-    c = {}
+    c, phy = {}, {}
     for _, rx, line in reader.get_all():
         k = (rx, line_mac(line))
         c[k] = c.get(k, 0) + 1
+        p = line.split(",")
+        try:
+            name = phy_name(int(p[5]), int(p[4]), int(p[6]))
+            phy.setdefault(k, {}).setdefault(name, 0)
+            phy[k][name] += 1
+        except (IndexError, ValueError):
+            pass
+    survey.phy = {k: max(v, key=v.get) for k, v in phy.items()}
     return {k: v / seconds for k, v in c.items()}
 
 

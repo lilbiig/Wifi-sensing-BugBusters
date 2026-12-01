@@ -19,7 +19,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from csi_common import ARR_RE  # noqa: E402
-from csi_features import (active_mask, calib_stats, link_metrics, resample,  # noqa: E402
+from csi_features import (active_mask, calib_stats, link_metrics, min_packets, resample,  # noqa: E402
                           window_features)
 
 EMPTY = "pusty"
@@ -42,8 +42,8 @@ def load_recording(path):
             if not m:
                 continue
             v = m.group(1).split()
-            if len(v) < 128:
-                continue
+            if len(v) < 128 or row[-1].count("CSI_DATA") > 0 or any(not x.lstrip("-").isdigit() for x in v[:128]):
+                continue  # uszkodzona / sklejona linia z portu szeregowego
             lk = row[i_link] if i_link is not None else f"{row[ix['mac']]}>RX"
             d = per.setdefault(lk, ([], [], []))
             d[0].append(float(row[ix["pc_time"]])); d[1].append(v[:128]); d[2].append(int(row[ix["rssi"]]))
@@ -56,10 +56,15 @@ def load_recording(path):
 
 
 def load_session(sess_dir, links=None, min_rate=5.0, verbose=False):
-    files = sorted(glob.glob(os.path.join(sess_dir, "*", "*.csv")))
+    # katalogi zaczynające się od "_" (np. _odrzucone/) są pomijane
+    files = sorted(f for f in glob.glob(os.path.join(sess_dir, "*", "*.csv"))
+                   if not os.path.basename(os.path.dirname(f)).startswith("_"))
     recs = [r for r in (load_recording(f) for f in files) if r is not None]
     if not recs:
         raise SystemExit(f"Brak nagrań w {sess_dir}")
+    rejected = glob.glob(os.path.join(sess_dir, "_*", "*.csv"))
+    if rejected and verbose:
+        print(f"Pomijam {len(rejected)} odrzuconych nagrań: " + ", ".join(os.path.basename(f) for f in rejected))
     meta = {}
     mp = os.path.join(sess_dir, "session.json")
     if os.path.exists(mp):
@@ -117,7 +122,14 @@ def rec_windows(rec, links, masks, fs, window, step, trim):
     grid = np.arange(t0, t1, 1 / fs)
     res = {l: resample(rec["links"][l]["t"], rec["links"][l]["amp"][:, masks[l]], grid) for l in links}
     W, St = int(window * fs), max(1, int(step * fs))
-    return [{l: res[l][s:s + W] for l in links} for s in range(0, len(grid) - W + 1, St)]
+    need = min_packets(window)
+    out = []
+    for s in range(0, len(grid) - W + 1, St):
+        a, b = grid[s], grid[s] + window
+        # pomiń okno, jeśli któreś łącze ma w nim za mało prawdziwych pakietów
+        if all(np.count_nonzero((rec["links"][l]["t"] >= a) & (rec["links"][l]["t"] < b)) >= need for l in links):
+            out.append({l: res[l][s:s + W] for l in links})
+    return out
 
 
 def build_dataset(S, fs=30, window=2.0, step=0.5, trim=2.0):

@@ -21,6 +21,7 @@
 #   ./esp.sh filters  [-- opcje]     Filter Lab: porównanie filtrów CSI (okienko; --report = w terminalu)
 #   ./esp.sh train    [data/<sesja>] trening modelu stref -> model.joblib
 #   ./esp.sh live     [-- opcje]     mapa na żywo (--model data/<sesja>/model.joblib)
+#   ./esp.sh replay   <csv|sesja|katalog> [-- --model M --speed 2 --no-gui]  odtwarzanie nagrań jak live
 #   ./esp.sh sim      [-- opcje]     symulator płytek (testy bez sprzętu)
 #   ./esp.sh menuconfig ap|sta|passive  ręczna konfiguracja (zaawansowane)
 #   ./esp.sh erase    [-p PORT]      czyszczenie całej pamięci flash
@@ -119,8 +120,15 @@ write_defaults() {
     fi
     if [[ "$role" == "sta" ]]; then
       echo "CONFIG_PACKET_RATE=$PACKET_RATE"
-      if [[ "${TX_LEGACY_RATE:-1}" == "1" ]]; then echo "CONFIG_TX_LEGACY_RATE=y"
+      if [[ "${TX_LEGACY_RATE:-1}" == "1" ]]; then
+        echo "CONFIG_TX_LEGACY_RATE=y"
+        echo "CONFIG_TX_LEGACY_MBPS=${TX_LEGACY_MBPS:-6}"
+        # stała prędkość nie działa przy włączonym TX AMPDU (fix_rate zwraca ESP_ERR_NOT_SUPPORTED)
+        echo "# CONFIG_ESP32_WIFI_AMPDU_TX_ENABLED is not set"
       else echo "# CONFIG_TX_LEGACY_RATE is not set"; fi
+    fi
+    if [[ "$role" == "passive" ]]; then
+      echo "CONFIG_CSI_FILTER_MAC=\"$(passive_filter_mac)\""
     fi
     if [[ "$collect" == "y" ]]; then
       echo "CONFIG_SHOULD_COLLECT_CSI=y"
@@ -154,6 +162,17 @@ EOF
     rm -f "$dir/sdkconfig"
   fi
   mv "$f.tmp" "$f"
+}
+
+# MAC, który passive ma przepuszczać: PASSIVE_FILTER_MAC z csi.conf, albo "auto" =
+# jedyny nadajnik z layout.json (przy kilku nadajnikach / braku MAC: bez filtra)
+passive_filter_mac() {
+  local v="${PASSIVE_FILTER_MAC:-auto}"
+  if [[ "$v" == "auto" ]]; then
+    [[ -f "$LAYOUT" ]] || { echo ""; return; }
+    python3 -c "import json,sys; t=[n.get('mac') for n in json.load(open(sys.argv[1]))['nodes'] if n['role']=='sta']; print(t[0] if len(t)==1 and t[0] else '')" "$LAYOUT" 2>/dev/null || echo ""
+  elif [[ "$v" == "off" ]]; then echo ""
+  else echo "$v"; fi
 }
 
 # Łatki esp_workshop na ESP32-CSI-Tool (patches/*.patch) — nakładane raz, idempotentnie
@@ -213,8 +232,13 @@ EOF
 # --- porty ------------------------------------------------------------------
 list_ports() {
   local p
+  local have_usbserial=0
+  compgen -G "/dev/cu.usbserial*" >/dev/null && have_usbserial=1
   for p in /dev/cu.usbserial* /dev/cu.SLAB_USBtoUART* /dev/cu.wchusbserial* /dev/cu.usbmodem* /dev/ttyUSB* /dev/ttyACM*; do
-    [[ -e "$p" ]] && echo "$p"
+    [[ -e "$p" ]] || continue
+    # ta sama płytka widoczna dwa razy (sterownik Silicon Labs + wbudowany macOS) — pomiń duplikat
+    (( have_usbserial )) && [[ "$p" == *SLAB_USBtoUART* ]] && continue
+    echo "$p"
   done
   return 0
 }
@@ -359,6 +383,21 @@ do_live() {
   fi
   "$VPY" "$ROOT/tools/live_map.py" --layout "$LAYOUT" -b "$CONSOLE_BAUD" --state-out "$ROOT/live_state.json" \
     "${RXARGS[@]+"${RXARGS[@]}"}" "${extra[@]+"${extra[@]}"}"
+}
+
+do_replay() {
+  ensure_venv
+  [[ -n "${ROLE:-}" ]] || die "Podaj nagranie / sesję / katalog: ./esp.sh replay data/lezaki5 [-- --model M]"
+  local paths=("$ROLE") extra=() a
+  for a in "${EXTRA[@]+"${EXTRA[@]}"}"; do
+    if [[ ${#extra[@]} -eq 0 && "$a" != -* && -e "$a" ]]; then paths+=("$a"); else extra+=("$a"); fi
+  done
+  if [[ " ${extra[*]-} " != *" --model "* ]]; then
+    local m; m="$(ls -t "$ROOT"/data/*.joblib "$ROOT"/data/*/model.joblib 2>/dev/null | head -1 || true)"
+    [[ -n "$m" ]] || die "Brak modelu — najpierw ./esp.sh train"
+    info "Model: ${m#$ROOT/}" >&2; extra+=(--model "$m")
+  fi
+  "$VPY" "$ROOT/tools/replay.py" "${paths[@]}" "${extra[@]}"
 }
 
 do_layout() {
@@ -564,6 +603,7 @@ case "$CMD" in
   stream)     EXTRA=(--stream "${EXTRA[@]+"${EXTRA[@]}"}"); do_record ;;
   train)      do_train ;;
   live)       do_live ;;
+  replay)     do_replay ;;
   layout)     do_layout ;;
   register)   do_register ;;
   assign)     do_assign ;;

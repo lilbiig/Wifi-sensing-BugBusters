@@ -289,6 +289,10 @@ Najpierw obejrzyj **`plots/zones_per_link.png`**. Dla każdego łącza pokazuje,
 
 `train` wypisuje trafność na niewidzianych danych, macierz pomyłek i udział łączy w decyzjach. Zapisuje `model.joblib`, który razem z modelem zawiera bazę pustego pokoju i poziom zaburzenia „1 osoba” (do alarmu zgromadzenia).
 
+### Odtwarzanie nagrań
+
+`./esp.sh replay` odtwarza nagrania CSV **tym samym kodem co `live`** (okno, baza pustego pokoju z sesji) i pokazuje prawdziwą etykietę oraz bieżącą trafność. Z `--no-gui` wypisuje tylko raport i macierz pomyłek. Ostrzega, gdy odtwarzasz sesje, na których model był trenowany, bo wtedy wynik jest zawyżony.
+
 ### Krok 4: mapa na żywo (demo)
 
 ```bash
@@ -374,6 +378,8 @@ tar -xzf esp_workshop_*.tar.gz && cd esp_workshop
 ./esp.sh analyze [data/<sesja>]          wykresy + dataset.npz
 ./esp.sh train [data/<sesja>] [-- --by person]   model stref
 ./esp.sh live [-- --model M | --calib SESJA | --calib-time 15]   mapa na żywo
+./esp.sh live -- --model M --smooth 3                 opcjonalne wygładzanie decyzji (sekundy, domyślnie wyłączone)
+./esp.sh replay <csv|sesja|katalog> [-- --model M --speed 2 --only b2,c2 --no-gui]   odtwarzanie nagrań jak live
 ./esp.sh sim [-- serve | session --out data/sym]   symulator
 ./esp.sh menuconfig ap|sta        ręczna konfiguracja (nadpisywana przy zmianie csi.conf)
 ./esp.sh clean ap|sta             idf.py fullclean + reset sdkconfig

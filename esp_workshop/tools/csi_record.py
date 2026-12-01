@@ -364,7 +364,8 @@ def main():
     rates = survey(reader, 4.0)
     for (rx, mac), r in sorted(rates.items(), key=lambda x: -x[1]):
         name = macs.get(mac, "?? nieznany")
-        print(f"  {rx} ← {mac} ({name}): {r:.0f} pkt/s")
+        ph = getattr(survey, "phy", {}).get((rx, mac), "")
+        print(f"  {rx} ← {mac} ({name}): {r:.0f} pkt/s" + (f"   prędkość nadawania: {ph}" if ph else ""))
     expected = links(lay)
     seen = {link_id(macs, m, rx) for (rx, m), r in rates.items() if r >= 2}
     track = [l for l in expected if l in seen]

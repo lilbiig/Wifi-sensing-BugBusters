@@ -26,14 +26,15 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from csi_common import (MultiReader, default_layout_path, line_mac, link_id, links, load_layout,  # noqa: E402
                         mac_map, node, parse_amp, resolve_receivers)
-from csi_features import (active_mask, calib_stats, link_metrics, link_score, resample,  # noqa: E402
-                          rti_image, window_features)
+from csi_features import (active_mask, calib_stats, link_metrics, link_score, min_packets,  # noqa: E402
+                          resample, rti_image, window_features)
 
 
 class Live:
-    def __init__(self, args):
+    def __init__(self, args, lay=None):
         self.args = args
-        self.lay = load_layout(args.layout)
+        self.lay = lay or load_layout(args.layout)
+        self.clock = time.time  # przy odtwarzaniu nagrań podmieniany na zegar z nagrania
         cfg = self.lay.get("live", {})
         self.window = args.window or cfg.get("window_s", 2.0)
         self.fresnel = cfg.get("fresnel_width_m", 0.6)
@@ -66,10 +67,19 @@ class Live:
         self.X, self.Y = np.meshgrid(np.linspace(0, W, 120), np.linspace(0, H, int(120 * H / W)))
         self.buf = {l: collections.deque() for l in self.links}
         self.state = {}
+        self.smooth_n = max(1, int(round(getattr(args, "smooth", 0) / 0.5)))  # krok = 0,5 s
+        self.proba_hist = collections.deque(maxlen=self.smooth_n)
+        self.truth = None  # (etykieta, tekst) przy odtwarzaniu nagrań
+
+    def reset(self):
+        """Nowe nagranie / przerwa w danych: czyści bufory i historię wygładzania."""
+        for d in self.buf.values():
+            d.clear()
+        self.proba_hist.clear()
 
     # ------------------------------------------------------------ dane
     def ingest(self, items):
-        now = time.time()
+        now = self.clock()
         for t, rx, line in items:
             l = link_id(self.macs, line_mac(line), rx)
             if l in self.buf:
@@ -82,19 +92,29 @@ class Live:
                 d.popleft()
 
     def current_windows(self):
-        now = time.time()
+        now = self.clock()
         grid = np.arange(now - self.window, now, 1 / self.fs)
         wins, rates = {}, {}
         for l, d in self.buf.items():
             pts = [(t, a) for t, a in d if t >= now - self.window - 0.5]
             rates[l] = sum(1 for t, _ in pts if t >= now - 1.0)
-            if len(pts) < max(5, 0.25 * self.window * self.fs):
+            if sum(1 for t, _ in pts if t >= now - self.window) < min_packets(self.window):
                 continue
             t = np.array([p[0] for p in pts]); a = np.array([p[1] for p in pts], dtype=np.float32)
             wins[l] = resample(t, a[:, self.masks[l]] if self.masks else a, grid)
         return wins, rates
 
     def calibrate_live(self, reader, seconds):
+        from audio import Audio
+        au = Audio(not self.args.no_sound)
+        if self.args.calib_delay > 0:
+            au.say(f"Kalibracja za {self.args.calib_delay:.0f} sekund. Wszyscy wychodzą ze strefy.")
+            for i in range(int(self.args.calib_delay), 0, -1):
+                print(f"\rKALIBRACJA za {i:2d} s — wszyscy poza strefę między płytkami!   ", end="", flush=True)
+                time.sleep(1)
+            print()
+        au.say("Kalibracja. Nie ruszać się.")
+        reader.get_all()
         print(f"\nKALIBRACJA: wszyscy poza strefą między płytkami przez {seconds:.0f} s…")
         t_end = time.time() + seconds
         store = {l: [] for l in self.links}
@@ -112,10 +132,12 @@ class Live:
         missing = [l for l, v in store.items() if len(v) < 20]
         if missing:
             raise SystemExit(f"Za mało danych z łączy {missing} — sprawdź nadajniki / ./esp.sh layout (MAC).")
+        keep_masks = self.masks
         self.masks, self.base = {}, {}
         for l, v in store.items():
             t = np.array([p[0] for p in v]); a = np.array([p[1] for p in v], dtype=np.float32)
-            m = active_mask(a)
+            # z modelem: ta sama maska podnośnych co przy treningu (inaczej inne wymiary cech)
+            m = keep_masks[l] if keep_masks and l in keep_masks else active_mask(a)
             mean = a[:, m].mean(axis=0)
             mets = []
             for s in np.arange(t[0], t[-1] - self.window, self.window / 2):
@@ -126,6 +148,7 @@ class Live:
             self.base[l] = {"mean": mean, "cal": calib_stats(mets) if len(mets) > 1 else
                             {"shift_mu": 0, "shift_sd": 0.05, "motion_mu": 0, "motion_sd": 0.05}}
         print("✔ Kalibracja gotowa")
+        au.say("Kalibracja zakończona. Można wchodzić.")
 
     # ------------------------------------------------------------ analiza
     def step(self):
@@ -144,13 +167,15 @@ class Live:
         zone = None
         if self.model and len(wins) == len(self.links):
             f = window_features(wins, self.links, self.base)[None]
-            p = self.model["model"].predict_proba(f)[0]
+            self.proba_hist.append(self.model["model"].predict_proba(f)[0])
+            p = np.mean(self.proba_hist, axis=0)  # wygładzanie: średnia z ostatnich --smooth sekund
             k = int(np.argmax(p))
             zone = {"id": str(self.model["model"].classes_[k]), "p": float(p[k]),
                     "all": {str(c): round(float(q), 3) for c, q in zip(self.model["model"].classes_, p)}}
         crowd = total / self.ref_one if self.ref_one else None
         if crowd is not None and crowd >= self.crowd_factor:
-            status = f"ALARM: zaburzenie {crowd:.1f}× większe niż 1 osoba (zgromadzenie?)"
+            where = f" — strefa {zone['id'].upper()}" if zone and zone["id"] != "pusty" else ""
+            status = f"ALARM: zaburzenie {crowd:.1f}× większe niż 1 osoba (zgromadzenie?){where}"
         elif zone and zone["id"] != "pusty" and zone["p"] >= 0.5:
             status = f"Obecność — strefa {zone['id'].upper()} ({zone['p'] * 100:.0f}%)"
         elif pos:
@@ -159,11 +184,11 @@ class Live:
             status = "Brak danych z części łączy"
         else:
             status = "Pusto"
-        self.state = {"time": time.time(), "status": status, "position_m": pos, "zone": zone,
+        self.state = {"time": self.clock(), "status": status, "position_m": pos, "zone": zone,
                       "total_disturbance": round(total, 2),
                       "vs_one_person": round(crowd, 2) if crowd is not None else None,
                       "links": {l: {"score": round(scores.get(l, 0.0), 2), "pkt_s": rates.get(l, 0)} for l in self.links}}
-        if self.args.state_out:
+        if getattr(self.args, "state_out", None):
             tmp = self.args.state_out + ".tmp"
             with open(tmp, "w") as fjs:
                 json.dump(self.state, fjs, ensure_ascii=False)
@@ -183,9 +208,11 @@ class Live:
         self.im = self.ax.imshow(np.zeros_like(self.X), extent=[0, W, 0, H], origin="lower", cmap="inferno",
                                  vmin=0, vmax=max(self.th_presence * 3, 5), alpha=0.85, zorder=0)
         draw(self.lay, None, ax=self.ax)
-        self.zone_patch = None
+        self.ax.title.set_fontsize(9)
+        self.fig.subplots_adjust(top=0.80)
+        self.zone_patches = []
         self.pos_mark, = self.ax.plot([], [], "o", ms=26, mfc="none", mec="cyan", mew=3, zorder=5)
-        self.title = self.fig.suptitle("", fontsize=15)
+        self.title = self.fig.suptitle("", fontsize=14, y=0.97)
         self.fig.colorbar(self.im, ax=self.ax, fraction=0.03, label="zaburzenie")
 
     def render(self, img, scores):
@@ -197,15 +224,15 @@ class Live:
             self.pos_mark.set_data([st["position_m"][0]], [st["position_m"][1]])
         else:
             self.pos_mark.set_data([], [])
-        if self.zone_patch:
-            self.zone_patch.remove(); self.zone_patch = None
         z = st.get("zone")
+        for p_ in getattr(self, "zone_patches", []):
+            p_.remove()
+        self.zone_patches = []
         if z and z["id"] != "pusty":
             zz = next((q for q in self.lay["zones_list"] if q["id"].lower() == z["id"].lower()), None)
-            if zz:
-                self.zone_patch = self.ax.add_patch(Rectangle((zz["x0"], zz["y0"]), zz["x1"] - zz["x0"],
-                                                              zz["y1"] - zz["y0"], fill=False, lw=4, ec="lime",
-                                                              alpha=min(1, 0.3 + z["p"]), zorder=6))
+            for x0, y0, x1, y1 in ([(zz["x0"], zz["y0"], zz["x1"], zz["y1"])] if zz else []):
+                self.zone_patches.append(self.ax.add_patch(Rectangle(
+                    (x0, y0), x1 - x0, y1 - y0, fill=False, lw=4, ec="lime", alpha=min(1, 0.3 + z["p"]), zorder=6)))
         self.axb.clear()
         names = list(self.links)
         vals = [scores.get(l, 0) for l in names]
@@ -218,7 +245,11 @@ class Live:
             top = sorted(z["all"].items(), key=lambda x: -x[1])[:4]
             self.axb.set_xlabel("model: " + "  ".join(f"{k.upper()} {v * 100:.0f}%" for k, v in top), fontsize=9)
         color = "red" if st["status"].startswith("ALARM") else ("green" if st["status"] == "Pusto" else "darkorange")
-        self.title.set_text(st["status"]); self.title.set_color(color)
+        title = st["status"]
+        if self.truth:
+            ok = z and z["id"] == self.truth[0]
+            title += f"\n{self.truth[1]}   →   model: {z['id'].upper() if z else '—'} {'✔' if ok else '✘'}"
+        self.title.set_text(title); self.title.set_color(color)
 
 
 def main():
@@ -229,6 +260,11 @@ def main():
     ap.add_argument("--model", help="model.joblib z ./esp.sh train (zawiera też bazę pustego pokoju)")
     ap.add_argument("--calib", help="sesja z nagraniami 'pusty' jako baza (zamiast kalibracji na żywo)")
     ap.add_argument("--calib-time", type=float, default=15)
+    ap.add_argument("--calib-delay", type=float, default=10, help="odliczanie przed kalibracją [s]")
+    ap.add_argument("--no-sound", action="store_true")
+    ap.add_argument("--model-base", action="store_true",
+                    help="z modelem: użyj bazy pustego pokoju z treningu zamiast kalibracji na starcie")
+    ap.add_argument("--smooth", type=float, default=0, help="wygładzanie decyzji modelu [s] (0 = wyłączone, domyślnie)")
     ap.add_argument("--fs", type=float, default=30)
     ap.add_argument("--window", type=float, default=None)
     ap.add_argument("--state-out", default="live_state.json")
@@ -244,13 +280,19 @@ def main():
     reader = MultiReader(port_map, args.baud)
     try:
         time.sleep(1.0)
+        if L.model and not args.model_base:
+            L.base = None  # świeża baza pustego pokoju (spójnie z treningiem: każda sesja ma swoją)
         if L.base is None and args.calib:
             from csi_dataset import load_session
+            from csi_dataset import baseline
             S = load_session(args.calib, links=L.links)
+            if L.masks:  # z modelem: maska podnośnych z treningu, baza z tej sesji
+                S["masks"] = L.masks
+                S["base"] = baseline(S)
             L.masks, L.base = S["masks"], S["base"]
             from csi_dataset import link_scores_by_label
             one = [sum(v.values()) for lab, v in link_scores_by_label(S).items() if lab != "pusty"]
-            L.ref_one = float(np.median(one)) if one else None
+            L.ref_one = float(np.max(one)) if one else None
             print(f"Baza z sesji {args.calib}" + (f", poziom 1 osoby = {L.ref_one:.1f}" if L.ref_one else ""))
         elif L.base is None:
             L.calibrate_live(reader, args.calib_time)

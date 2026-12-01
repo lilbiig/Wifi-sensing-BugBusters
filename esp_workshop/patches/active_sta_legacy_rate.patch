@@ -1,8 +1,8 @@
 diff --git a/active_sta/main/Kconfig.projbuild b/active_sta/main/Kconfig.projbuild
-index 0430371..3654fba 100644
+index 0430371..4572709 100644
 --- a/active_sta/main/Kconfig.projbuild
 +++ b/active_sta/main/Kconfig.projbuild
-@@ -26,6 +26,14 @@ menu "ESP32 CSI Tool Config"
+@@ -26,6 +26,22 @@ menu "ESP32 CSI Tool Config"
              However, this is not guaranteed depending on overhead such as Serial baud rate.
              Minimum value: 1, Maximum value: 1000
  
@@ -14,11 +14,19 @@ index 0430371..3654fba 100644
 +            ESP32 receivers in passive (promiscuous) mode do not report CSI for this
 +            station's HT frames, so without this option only the AP gets CSI.
 +
++    config TX_LEGACY_MBPS
++        int "Fixed legacy PHY rate in Mbps (6, 12, 24 or 54)"
++        depends on TX_LEGACY_RATE
++        default 6
++        help
++            Lower rate = more robust decoding at distant/passive receivers (6 Mbps needs
++            roughly 10 dB less SNR than 24 Mbps). CSI content is identical.
++
      config SHOULD_COLLECT_CSI
          bool "Should this ESP32 collect and print CSI data?"
          default "n"
 diff --git a/active_sta/main/main.cc b/active_sta/main/main.cc
-index 21db4f3..41acd90 100644
+index 21db4f3..190f052 100644
 --- a/active_sta/main/main.cc
 +++ b/active_sta/main/main.cc
 @@ -9,6 +9,7 @@
@@ -29,7 +37,7 @@ index 21db4f3..41acd90 100644
  
  #include "lwip/err.h"
  #include "lwip/sys.h"
-@@ -145,9 +146,20 @@ void station_init() {
+@@ -145,9 +146,28 @@ void station_init() {
  
      ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
      ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
@@ -43,9 +51,17 @@ index 21db4f3..41acd90 100644
  
      esp_wifi_set_ps(WIFI_PS_NONE);
 +#ifdef CONFIG_TX_LEGACY_RATE
-+    // stała prędkość OFDM 24 Mb/s: rate control nie zejdzie do 802.11b (DSSS nie niesie CSI)
-+    esp_err_t rate_err = esp_wifi_internal_set_fix_rate(WIFI_IF_STA, true, WIFI_PHY_RATE_24M);
-+    printf("TX_LEGACY_RATE: fix_rate(24M OFDM) -> %s\n", esp_err_to_name(rate_err));
++    // stała prędkość OFDM: rate control nie zejdzie do 802.11b (DSSS nie niesie CSI).
++    // Niższa prędkość = ramkę zdekoduje też słabiej słyszący odbiornik passive.
++    wifi_phy_rate_t phy_rate;
++    switch (CONFIG_TX_LEGACY_MBPS) {
++        case 54: phy_rate = WIFI_PHY_RATE_54M; break;
++        case 24: phy_rate = WIFI_PHY_RATE_24M; break;
++        case 12: phy_rate = WIFI_PHY_RATE_12M; break;
++        default: phy_rate = WIFI_PHY_RATE_6M; break;
++    }
++    esp_err_t rate_err = esp_wifi_internal_set_fix_rate(WIFI_IF_STA, true, phy_rate);
++    printf("TX_LEGACY_RATE: fix_rate(%d Mbps OFDM) -> %s\n", CONFIG_TX_LEGACY_MBPS, esp_err_to_name(rate_err));
 +#endif
  
      ESP_LOGI(TAG, "connect to ap SSID:%s password:%s", ESP_WIFI_SSID, ESP_WIFI_PASS);

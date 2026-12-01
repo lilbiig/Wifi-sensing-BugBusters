@@ -1,0 +1,2 @@
+file,label,person,rep,start,duration_s,foreign_packets,TX1>RX1_pkt_s,TX1>RX1_rssi,TX1>RX1_motion,TX1>RX2_pkt_s,TX1>RX2_rssi,TX1>RX2_motion
+pusty/pusty_daniel_01.csv,pusty,daniel,1,2026-12-01T19:30:17,60.03,0,50.7,-63.7,1.839,50.2,-63.8,2.715

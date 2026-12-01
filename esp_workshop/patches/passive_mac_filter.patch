@@ -1,0 +1,43 @@
+diff --git a/_components/csi_component.h b/_components/csi_component.h
+index 9093211..0d0a524 100644
+--- a/_components/csi_component.h
++++ b/_components/csi_component.h
+@@ -17,6 +17,20 @@ char *project_type;
+ SemaphoreHandle_t mutex = xSemaphoreCreateMutex();
+ 
+ void _wifi_csi_cb(void *ctx, wifi_csi_info_t *data) {
++#ifdef CONFIG_CSI_FILTER_MAC
++    // esp_workshop: tylko ramki od wskazanego nadajnika (pusty string = wszystkie)
++    static uint8_t filt_mac[6];
++    static int filt_state = -1;  // -1 = nieustalone, 0 = brak filtra, 1 = filtr aktywny
++    if (filt_state < 0) {
++        unsigned int m[6];
++        filt_state = (sscanf(CONFIG_CSI_FILTER_MAC, "%x:%x:%x:%x:%x:%x",
++                             &m[0], &m[1], &m[2], &m[3], &m[4], &m[5]) == 6) ? 1 : 0;
++        for (int i = 0; i < 6; i++) filt_mac[i] = (uint8_t) m[i];
++    }
++    if (filt_state == 1 && memcmp(data->mac, filt_mac, 6) != 0) {
++        return;
++    }
++#endif
+     xSemaphoreTake(mutex, portMAX_DELAY);
+     std::stringstream ss;
+ 
+diff --git a/passive/main/Kconfig.projbuild b/passive/main/Kconfig.projbuild
+index 20379e0..2389858 100644
+--- a/passive/main/Kconfig.projbuild
++++ b/passive/main/Kconfig.projbuild
+@@ -6,6 +6,13 @@ menu "ESP32 CSI Tool Config"
+         help
+             Select the WiFi channel to listen to passively. In North America, valid channels are {1,2,3,...,10,11}.
+ 
++    config CSI_FILTER_MAC
++        string "Only report CSI from this transmitter MAC (AA:BB:CC:DD:EE:FF, empty = all)"
++        default ""
++        help
++            In a busy channel the passive receiver otherwise prints CSI for every data frame
++            of every nearby network, which loads the CPU and the serial port.
++
+     config SHOULD_COLLECT_CSI
+         bool "Should this ESP32 collect and print CSI data?"
+         default "y"

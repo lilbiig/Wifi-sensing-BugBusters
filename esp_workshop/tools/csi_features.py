@@ -12,6 +12,15 @@ import numpy as np
 GROUP = 4  # uśrednianie sąsiednich podnośnych (mniej cech = lepsza generalizacja przy małej ilości danych)
 
 
+MIN_PKT_RATE = 6.0  # pkt/s na łącze; okna z mniejszą liczbą pakietów są pomijane
+
+
+def min_packets(window):
+    """Minimalna liczba prawdziwych pakietów łącza w oknie. Poniżej tego interpolacja
+    'wymyśla' gładki sygnał, który udaje brak ruchu — takie okno lepiej pominąć."""
+    return max(5, int(MIN_PKT_RATE * window))
+
+
 def resample(t, amp, grid):
     """Interpolacja amplitud [N,S] z nierównych czasów t na siatkę grid."""
     out = np.empty((len(grid), amp.shape[1]), dtype=np.float32)

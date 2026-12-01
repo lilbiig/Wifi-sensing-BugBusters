@@ -134,6 +134,7 @@ Model zawiera bazę pustego pokoju, więc kalibracja na starcie nie jest potrzeb
 | Brak danych tylko z `TX1>RX2` (np. „TX1>RX2: 10 pkt” przy kalibracji) | Nadajnik musi mieć firmware z `TX_LEGACY_RATE=1` (domyślnie w `csi.conf`). Passive nie dostaje CSI z ramek 802.11n, więc nadajnik wysyła 802.11g. Wgraj go ponownie: `./esp.sh flash sta -y`. Sprawdź też, czy RX2 ma firmware `passive` na tym samym kanale |
 | „Brak portu dla odbiornika” | Podłącz obie płytki albo podaj porty ręcznie: `-- --rx RX1=/dev/cu.usbserial-XXX --rx RX2=/dev/cu.usbserial-YYY` |
 | Nie chcesz restartu płytek przy starcie | Dodaj `--no-identify` i podaj porty przez `--rx` |
-| Mało pakietów na sekundę | Zmień kanał (`./esp.sh scan`), przybliż płytki albo zmniejsz `PACKET_RATE` |
+| Mało pakietów na sekundę na `TX1>RX2` | Sprawdź w `csi.conf`: `TX_LEGACY_MBPS=6` (najodporniejsza prędkość) i `PASSIVE_FILTER_MAC=auto` (RX2 przepuszcza tylko nadajnik). Po zmianie wgraj **nadajnik i RX2**. Obróć RX2 antenką (koniec płytki naprzeciw USB) w stronę nadajnika i odsuń go od laptopa i metalu. Cel: RSSI przy RX2 −70 dBm lub lepiej |
+| Mało pakietów na obu łączach | Zmień kanał (`./esp.sh scan`) albo przybliż płytki |
 
 Więcej szczegółów: [README.md](README.md), sekcja 5.
