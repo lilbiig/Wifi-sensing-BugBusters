@@ -13,9 +13,12 @@ Scenariusze (bloki):
 
 API (JSON): GET /api/stan · POST /api/karta · POST /api/dym?stan=1|0 · POST /api/strefa?stan=1|0|auto
             POST /api/potwierdz?blok=<blok|wszystkie> · POST /api/bez_karty?stan=1|0
+Mapa stref (kamera K6): GET /api/zdarzenia · GET /zdarzenia/<nazwa>/<strefy.json|kamera.webm>
+            POST /api/nagrywanie/start?calib=10 · POST /api/nagrywanie/stop?nazwa=..  (treść = wideo webm)
 """
 import json
 import os
+import time
 import re
 import threading
 import urllib.parse
@@ -72,11 +75,85 @@ class Panel:
         self.active_anoms = set()
         self.rates, self.prev_counts = {}, {}
         self.view = {"mode": "czekam na dane"}
+        self.rec = None                     # nagrywane zdarzenie: {nazwa, t_start, t_wall, calib_s, rows}
+        self.last_pkt = None
+        self.building = {}                  # nazwa -> "przeliczam" / "błąd: ..."
+        threading.Thread(target=self._prepare_demo, daemon=True).start()
         self.address = f"http://{host}:{port}"
         self.server = ThreadingHTTPServer((host, int(port)), self._handler())
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         if open_browser:
             threading.Timer(0.5, lambda: webbrowser.open(self.address)).start()
+
+    # -------------------------------------------------------------- mapa stref: zdarzenia
+    def _prepare_demo(self):
+        import zones
+        name = f"demo_{zones.DEMO_SESSION}"
+        if os.path.exists(os.path.join(zones.EVENTS, name, "strefy.json")):
+            return
+        self.building[name] = "przygotowuję model i demo (ok. 1 min)"
+        try:
+            zones.build_demo()
+            self.building.pop(name, None)
+        except BaseException as e:            # brak danych / modelu – panel działa dalej
+            self.building[name] = f"błąd: {e}"
+
+    def packet(self, p):
+        """Pakiet z silnika -> zapis do nagrywanego zdarzenia (format linii zgodny z esp_workshop)."""
+        self.last_pkt = p.t
+        r = self.rec
+        if r is not None:
+            r["rows"].append((p.t, p.rx, f"CSI_DATA,{p.role},{p.mac},{p.rssi},[{' '.join(map(str, p.raw.tolist()))} ]"))
+
+    def _start_recording(self, calib_s):
+        name = datetime.now().strftime("zdarzenie_%Y%m%d_%H%M%S")
+        # początek = czas strumienia (przy odtwarzaniu pliku to czas z nagrania, na żywo ≈ zegar komputera)
+        t0 = self.last_pkt if self.last_pkt is not None else time.time()
+        self.rec = {"nazwa": name, "t_start": t0, "t_wall": time.time(), "calib_s": calib_s, "rows": []}
+        self._log(None, "kontrolna", f"nagrywanie zdarzenia {name} (pierwsze {calib_s:.0f} s: pusta sala)", "info")
+        return name
+
+    def _stop_recording(self, name, video):
+        import zones
+        r, self.rec = self.rec, None
+        if not r or r["nazwa"] != name:
+            return False
+        d = os.path.join(zones.EVENTS, name)
+        os.makedirs(d, exist_ok=True)
+        if video:
+            with open(os.path.join(d, "kamera.webm"), "wb") as fh:
+                fh.write(video)
+        with open(os.path.join(d, "csi.csv"), "w") as fh:
+            fh.write("pc_time,rx,line\n")
+            for t, rx, line in r["rows"]:
+                fh.write(f'{t:.6f},{rx},"{line}"\n')
+        meta = {"nazwa": name, "t_start": r["t_start"], "calib_s": r["calib_s"], "pakiety": len(r["rows"]),
+                "czas_s": round(time.time() - r["t_wall"], 1), "opis": "nagranie z panelu"}
+        with open(os.path.join(d, "meta.json"), "w") as fh:
+            json.dump(meta, fh, ensure_ascii=False, indent=1)
+        self.building[name] = "przeliczam mapę stref"
+        self._log(None, "kontrolna", f"zapisano zdarzenie {name}: {len(r['rows'])} pakietów CSI, wideo {len(video) // 1024} kB", "info")
+
+        def work():
+            try:
+                zones.build_event(d)
+                self.building.pop(name, None)
+            except BaseException as e:
+                self.building[name] = f"błąd: {e}"
+                meta["blad"] = str(e)
+                with open(os.path.join(d, "meta.json"), "w") as fh:
+                    json.dump(meta, fh, ensure_ascii=False, indent=1)
+        threading.Thread(target=work, daemon=True).start()
+        return True
+
+    def events(self):
+        import zones
+        ev = zones.list_events() if os.path.isdir(zones.EVENTS) else []
+        names = {e["nazwa"] for e in ev}
+        ev += [{"nazwa": n, "gotowe": False, "wideo": False, "opis": ""} for n in self.building if n not in names]
+        for e in ev:
+            e["stan"] = self.building.get(e["nazwa"], "gotowe" if e["gotowe"] else e.get("blad") or "brak mapy")
+        return ev
 
     def describe(self):
         return f"panel alarmowy: {self.address}"
@@ -108,12 +185,28 @@ class Panel:
                         return self._send(200, fh.read(), "text/html; charset=utf-8")
                 if u.path == "/api/stan":
                     return self._json(panel.snapshot())
+                if u.path == "/api/zdarzenia":
+                    return self._json(panel.events())
+                if u.path.startswith("/zdarzenia/"):
+                    import zones
+                    parts = u.path.split("/")
+                    if len(parts) == 4 and parts[3] in ("strefy.json", "kamera.webm") and re.fullmatch(r"[\w.-]+", parts[2]):
+                        f = os.path.join(zones.EVENTS, parts[2], parts[3])
+                        if os.path.exists(f):
+                            with open(f, "rb") as fh:
+                                return self._send(200, fh.read(), "application/json" if f.endswith(".json") else "video/webm")
                 return self._json({"blad": "nie ma takiej strony"}, 404)
 
             def do_POST(self):
                 u = urllib.parse.urlparse(self.path)
                 q = {k: v[-1] for k, v in urllib.parse.parse_qs(u.query).items()}
                 on = q.get("stan", "1") not in ("0", "false", "off")
+                if u.path == "/api/nagrywanie/start":
+                    return self._json({"ok": True, "nazwa": panel._start_recording(float(q.get("calib", 10)))})
+                if u.path == "/api/nagrywanie/stop":
+                    n = int(self.headers.get("Content-Length") or 0)
+                    video = self.rfile.read(n) if n else b""
+                    return self._json({"ok": panel._stop_recording(q.get("nazwa", ""), video)})
                 with panel.lock:
                     if u.path == "/api/karta":
                         panel.pending_cards.append(q.get("id", ""))
@@ -258,6 +351,8 @@ class Panel:
                     "wejscia": {"dym": self.smoke, "strefa": "auto" if self.zone_manual is None else bool(self.zone_manual),
                                 "strefa_zamknieta": bool(t and self.zone_closed(t)), "bez_karty": self.no_card_alarm,
                                 "godziny": self.closed_hours},
+                    "nagrywanie": ({"nazwa": self.rec["nazwa"], "sekund": round(time.time() - self.rec["t_wall"], 1),
+                                    "pakiety": len(self.rec["rows"]), "calib_s": self.rec["calib_s"]} if self.rec else None),
                     "dziennik": list(self.log)}
 
     def close(self):

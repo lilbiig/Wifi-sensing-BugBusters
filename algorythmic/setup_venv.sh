@@ -12,4 +12,4 @@ else
   .venv/bin/python -I .venv/get-pip.py -q
 fi
 .venv/bin/python -m pip install -q -r requirements.txt
-.venv/bin/python -c "import numpy, scipy, serial; print('OK', numpy.__version__, scipy.__version__, serial.__version__)"
+.venv/bin/python -c "import numpy, scipy, serial, sklearn; print('OK', numpy.__version__, scipy.__version__, serial.__version__, sklearn.__version__)"

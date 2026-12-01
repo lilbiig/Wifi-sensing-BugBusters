@@ -120,6 +120,8 @@ def run(source, eng, printer, panel=None):
                 next_hop += E.HOP_S
             if pkt is not None:
                 eng.ingest(pkt)
+                if panel:
+                    panel.packet(pkt)
     finally:
         eng.save_state()
         printer.close()

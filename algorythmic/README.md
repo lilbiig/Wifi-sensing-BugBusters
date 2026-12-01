@@ -7,7 +7,7 @@ bez uczenia maszynowego.
 ## Instalacja
 
 ```bash
-./setup_venv.sh            # .venv z numpy, scipy, pyserial (pyserial potrzebny, gdy scan.py uruchamia nadawcę bezpośrednio)
+./setup_venv.sh            # .venv z numpy, scipy, pyserial, scikit-learn (model stref dla mapy K6)
 ```
 
 ## Test na żywo
@@ -69,6 +69,30 @@ krzyżykiem, klawiszem Esc albo kliknięciem obok.
 Z boku są też: flagi CSI, paski ruchu, energii i zmiany kanału z progami, postęp kalibracji, przyciski do
 prezentacji („Odbij kartę”, „Dym”, „Strefa” wg godzin / zamknięta / otwarta, „Wejście bez karty”,
 „Potwierdź wszystkie”) i dziennik. Panel nie potrzebuje internetu.
+
+### Mapa stref z esp_workshop (kamera K6)
+
+Okienko kamery kontrolnej K6 ma dwa dodatkowe przyciski:
+
+* **Mapa stref (esp_workshop) – odtwórz nagranie:** obok siebie nagrany obraz z kamery i mapa sali z sektorami
+  A1–C2, odtwarzane synchronicznie. Na mapie widać zaburzenie sygnału (heatmapa), węzły TX1, RX1 i RX2, strefę
+  wskazaną przez model (zielona ramka), szacowaną pozycję i prawdopodobieństwa stref. Liczy to ten sam kod co
+  `./esp.sh live` (`esp_workshop/tools/live_map.py`), tylko importowany, bez zmian w `esp_workshop`.
+* **Nagraj zdarzenie (kamera + CSI):** nagrywa obraz z kamery w przeglądarce i pakiety CSI ze strumienia.
+  **Przez pierwsze 10 s sala musi być pusta** (kalibracja mapy). „Zakończ nagranie” zapisuje zdarzenie
+  w `zdarzenia/<nazwa>/` (`kamera.webm`, `csi.csv`, `meta.json`) i w tle przelicza mapę (`strefy.json`).
+  Potem zdarzenie można odtworzyć. Wymaga działającego strumienia, czyli `scan.py --panel`.
+
+Przy pierwszym uruchomieniu panel sam trenuje model stref (`esp_workshop/tools/train_zones.py` na nagraniach
+`lezaki2–4`, ok. 20 s → `state/strefy_model.joblib`) i buduje zdarzenie demonstracyjne `demo_lezaki5`.
+To nagrania `lezaki5`, których model nie widział: kolejno pusta sala, A1, B1, C1, A2, B2, C2, bez wideo,
+z prawdziwą etykietą przy mapie. Model trafia strefę w ok. 73% klatek (losowo byłoby 14%). Ręcznie:
+
+```bash
+.venv/bin/python zones.py model                    # trening modelu stref
+.venv/bin/python zones.py demo                     # zdarzenie demonstracyjne z lezaki5
+.venv/bin/python zones.py build zdarzenia/<nazwa>  # ponowne przeliczenie nagranego zdarzenia
+```
 
 Te same akcje są dostępne przez API (np. dla prawdziwego czytnika kart):
 `curl -X POST http://127.0.0.1:8000/api/karta`, `…/api/dym?stan=1`, `…/api/strefa?stan=1|0|auto`,
@@ -140,7 +164,9 @@ z trafnych sekund przy włączonej i wyłączonej flagi:
 | `scan.py` | uruchomienie skanowania: nadawca esp_workshop + podgląd flag w terminalu |
 | `realtime.py` | CLI: `live` (strumień UDP), `replay`, `report` |
 | `panel.py` | panel alarmowy: scenariusze, alarmy, serwer HTTP i API |
-| `web/panel.html` | strona panelu (kamera w blokach, flagi, sterowanie, dziennik) |
+| `web/panel.html` | strona panelu (kamera w blokach, schemat, flagi, sterowanie, dziennik, mapa stref) |
+| `zones.py` | mapa stref z esp_workshop: model, przeliczanie nagranych zdarzeń, demo |
+| `zdarzenia/` | nagrane zdarzenia (kamera + CSI + mapa stref), poza gitem |
 | `rt_engine.py` | silnik: łącza, historia 5 min, podstawa i kalibracja, flagi, potwierdzanie, zdarzenia, anomalie |
 | `rt_sources.py` | źródła pakietów: strumień UDP z esp_workshop i pliki CSV |
 | `dsp.py` | normalizacja AGC, filtr Hampela, resampling, filtr, PCA |

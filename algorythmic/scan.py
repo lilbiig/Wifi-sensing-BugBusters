@@ -315,6 +315,8 @@ def main():
                     sender.passthrough = False
                     dash.enter()
                 eng.ingest(pkt)
+                if panel:
+                    panel.packet(pkt)
             if got == 0:
                 continue
             next_hop = t + E.HOP_S if next_hop is None else next_hop
