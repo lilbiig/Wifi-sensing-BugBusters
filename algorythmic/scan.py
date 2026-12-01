@@ -121,6 +121,23 @@ def bar(frac, width, color, marks=()):
     return C[color] + "".join(s[:n]) + C["grey"] + "".join(s[n:]) + C["rst"]
 
 
+def fit(line, width):
+    """Przycina linię do `width` widocznych znaków (kody kolorów ANSI się nie liczą)."""
+    out, n, i = [], 0, 0
+    while i < len(line):
+        m = ANSI.match(line, i)
+        if m:
+            out.append(m.group())
+            i = m.end()
+            continue
+        if n >= width:
+            break
+        out.append(line[i])
+        n += 1
+        i += 1
+    return "".join(out) + C["rst"]
+
+
 def logscale(x, lo, hi):
     if not x or x <= lo:
         return 0.0
@@ -134,14 +151,16 @@ class Dashboard:
         self.changes, self.events = deque(maxlen=7), deque(maxlen=6)
         self.rates, self.prev_counts = {}, {}
         self.started = False
+        self.drawn = 0                     # ile linii zajmuje poprzednia klatka (rysowana w bieżącym oknie)
 
     def enter(self):
-        sys.stdout.write("\033[?1049h\033[?25l")
+        sys.stdout.write("\033[?25l\n")   # ukryj kursor; podgląd rysowany pod dotychczasowym wyjściem
+        sys.stdout.flush()
         self.started = True
 
     def leave(self):
         if self.started:
-            sys.stdout.write("\033[?25h\033[?1049l")
+            sys.stdout.write("\033[?25h\n")
             sys.stdout.flush()
             self.started = False
 
@@ -165,7 +184,8 @@ class Dashboard:
             self.events.appendleft((t, RT.NAMES.get(ev["event"], ev["event"])))
 
     def render(self, out, eng, src, sender, waiting=False):
-        W = max(64, shutil.get_terminal_size((100, 30)).columns)
+        size = shutil.get_terminal_size((100, 30))
+        W, H = max(20, size.columns - 1), max(8, size.lines - 1)
         now = out["t"] if out else time.time()
         L = []
         mode = (out or {}).get("mode") or "czekam na dane"
@@ -202,7 +222,7 @@ class Dashboard:
                     row += txt + " " * max(1, pad)
                 L.append(row)
             f = out.get("features") or {}
-            bw = max(16, min(40, W - 40))
+            bw = max(8, min(40, W - 42))
             L += ["",
                   f"  ruch            {bar(f.get('active_fraction') or 0, bw, 'yellow', (E.T_PRESENCE_ACTIVE, E.T_MOVING_ACTIVE))}"
                   f"  {100 * (f.get('active_fraction') or 0):3.0f}% czasu",
@@ -219,7 +239,12 @@ class Dashboard:
         st = sender.status if sender.alive() else f"{C['red']}nadawca esp_workshop zakończył działanie{C['rst']}"
         L += ["", C["grey"] + f" esp_workshop: {st}"[:W] + C["rst"],
               C["grey"] + f" Ctrl+C kończy · raport: {os.path.relpath(self.report_path, ROOT)}"[:W] + C["rst"]]
-        sys.stdout.write("\033[H" + "\n".join(l + "\033[K" for l in L) + "\033[J")
+        if len(L) > H:                     # bez przewijania: zostaw nagłówek i stopkę, utnij środek
+            L = L[:H - 2] + L[-2:]
+        L = [fit(l, W) + "\033[K" for l in L]
+        up = f"\033[{self.drawn}F" if self.drawn else "\r"
+        sys.stdout.write(up + "\n".join(L) + "\033[J")
+        self.drawn = len(L) - 1
         sys.stdout.flush()
 
 
