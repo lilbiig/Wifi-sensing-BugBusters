@@ -17,6 +17,7 @@
 #   ./esp.sh assign TX1 AA:BB:..     ręczne przypisanie MAC do węzła
 #   ./esp.sh record   [-- opcje]     nagrania z etykietami stref (wszystkie odbiorniki naraz)
 #   ./esp.sh analyze  [data/<sesja>] wykresy diagnostyczne + dataset.npz
+#   ./esp.sh filters  [-- opcje]     Filter Lab: porównanie filtrów CSI (okienko; --report = w terminalu)
 #   ./esp.sh train    [data/<sesja>] trening modelu stref -> model.joblib
 #   ./esp.sh live     [-- opcje]     mapa na żywo (--model data/<sesja>/model.joblib)
 #   ./esp.sh sim      [-- opcje]     symulator płytek (testy bez sprzętu)
@@ -336,6 +337,11 @@ do_analyze() {
   "$VPY" "$ROOT/tools/csi_dataset.py" "$sess" "${EXTRA[@]+"${EXTRA[@]}"}"
 }
 
+do_filters() {
+  ensure_venv
+  "$VPY" "$ROOT/filter_lab/filter_lab.py" --data "$ROOT/data" "${EXTRA[@]+"${EXTRA[@]}"}"
+}
+
 do_train() {
   ensure_venv
   local sess="${ROLE:-}"; [[ -n "$sess" ]] || sess="$(last_session)"
@@ -492,6 +498,7 @@ menu() {
   echo "  l) Pokaż układ płytek (layout.png)"
   echo "  r) Nagrywanie stref (dane treningowe)"
   echo "  a) Analiza ostatniej sesji"
+  echo "  f) Porównanie filtrów (Filter Lab)"
   echo "  t) Trening modelu stref"
   echo "  m) MAPA NA ŻYWO"
   echo "  ${B}Inne${N}"
@@ -510,6 +517,7 @@ menu() {
     l|L) do_layout ;;
     r|R) do_record ;;
     a|A) do_analyze ;;
+    f|F) do_filters ;;
     t|T) do_train ;;
     m|M) do_live ;;
     6) do_ports ;;
@@ -558,6 +566,7 @@ case "$CMD" in
   sim)        do_sim ;;
   pack)       do_pack ;;
   analyze)    do_analyze ;;
+  filters)    do_filters ;;
   menuconfig) need_role; do_menuconfig "$ROLE" ;;
   clean)      need_role; do_clean "$ROLE" ;;
   erase)      do_erase ;;

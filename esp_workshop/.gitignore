@@ -22,3 +22,6 @@ __pycache__/
 layout.png
 live_state.json
 data/**/model.joblib
+
+# Eksport z Filter Lab (odtwarzalny z data/ + filtrów: ./esp.sh filters -- --export ...)
+data_filtered/
