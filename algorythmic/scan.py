@@ -145,8 +145,8 @@ def logscale(x, lo, hi):
 
 
 class Dashboard:
-    def __init__(self, calib_s, report_path):
-        self.calib_s, self.report_path = calib_s, report_path
+    def __init__(self, calib_s, report_path, panel=None):
+        self.calib_s, self.report_path, self.panel = calib_s, report_path, panel
         self.since, self.prev_flags = {}, {}
         self.changes, self.events = deque(maxlen=7), deque(maxlen=6)
         self.rates, self.prev_counts = {}, {}
@@ -236,6 +236,10 @@ class Dashboard:
         L += [f"  {C['grey']}{datetime.fromtimestamp(t):%H:%M:%S}{C['rst']}  {C['yellow']}{txt}{C['rst']}" for t, txt in self.events] or [f"  {C['grey']}–{C['rst']}"]
         an = (out or {}).get("anomalies") or []
         L += ["", f" {C['b']}Anomalie{C['rst']}"] + ([f"  {C['red']}⚠ {a}{C['rst']}" for a in an] or [f"  {C['grey']}brak{C['rst']}"])
+        if self.panel:
+            alarms = [b for b in self.panel.snapshot()["bloki"].values() if b["status"] == "ALARM"]
+            L += ["", f" {C['b']}Panel{C['rst']} {C['grey']}{self.panel.address}{C['rst']}  "
+                  + (f"{C['red']}{C['b']}ALARM: {', '.join(b['tytul'] for b in alarms)}{C['rst']}" if alarms else f"{C['green']}czuwanie{C['rst']}")]
         st = sender.status if sender.alive() else f"{C['red']}nadawca esp_workshop zakończył działanie{C['rst']}"
         L += ["", C["grey"] + f" esp_workshop: {st}"[:W] + C["rst"],
               C["grey"] + f" Ctrl+C kończy · raport: {os.path.relpath(self.report_path, ROOT)}"[:W] + C["rst"]]
@@ -259,6 +263,10 @@ def main():
     ap.add_argument("--udp-port", type=int, default=5001, help="port RX1 (RX2 = +1)")
     ap.add_argument("--direct", action="store_true", help="uruchom csi_record.py bezpośrednio zamiast esp.sh")
     ap.add_argument("--no-sender", action="store_true", help="nie uruchamiaj esp_workshop (nadawca działa osobno)")
+    ap.add_argument("--panel", nargs="?", type=int, const=8000, default=None, metavar="PORT",
+                    help="panel alarmowy w przeglądarce (domyślnie port 8000)")
+    ap.add_argument("--bez-przegladarki", action="store_true", help="panel: nie otwieraj przeglądarki")
+    ap.add_argument("--godziny-zamkniecia", default="", metavar="22:00-06:00,...", help="panel: godziny zamknięcia strefy")
     args = ap.parse_args()
 
     calib = args.calib_s if args.calib_s is not None else (0.0 if args.baseline else 20.0)
@@ -270,7 +278,13 @@ def main():
                    baseline_out=os.path.join(ROOT, "state", "baseline.json") if calib else None)
     src = UdpSource(parse_ports(None, args.udp_port))      # nasłuch przed startem nadawcy
     printer = RT.Printer(quiet=True)
-    dash = Dashboard(calib, report_path)
+    panel = None
+    if args.panel:
+        from panel import Panel
+        panel = Panel(args.panel, closed_hours=[h for h in args.godziny_zamkniecia.split(",") if h],
+                      open_browser=not args.bez_przegladarki)
+        print(panel.describe(), flush=True)
+    dash = Dashboard(calib, report_path, panel)
 
     if args.no_sender:
         class _Idle:
@@ -303,6 +317,9 @@ def main():
             while t >= next_hop:
                 out = eng.step(next_hop)
                 printer(out)
+                if panel:
+                    for block, text in panel.update(out, eng):
+                        printer.line(out["t"], f"ALARM [{block}] {text}")
                 dash.update(out, eng)
                 if dash.started:
                     dash.render(out, eng, src, sender)
@@ -310,6 +327,8 @@ def main():
     finally:
         dash.leave()
         sender.stop()
+        if panel:
+            panel.close()
         eng.save_state()
         if printer.lines:
             RT.write_report(report_path, printer, eng, ["strumień na żywo (esp_workshop)"])

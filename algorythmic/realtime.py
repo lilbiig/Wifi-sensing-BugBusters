@@ -101,8 +101,8 @@ class Printer:
             self.log.close()
 
 
-def run(source, eng, printer):
-    """Główna pętla: pakiety -> silnik, co HOP_S decyzja. Ctrl+C kończy i zapisuje historię."""
+def run(source, eng, printer, panel=None):
+    """Główna pętla: pakiety -> silnik, co HOP_S decyzja (-> opcjonalnie panel alarmowy). Ctrl+C kończy i zapisuje historię."""
     stop = {"flag": False}
     sig.signal(sig.SIGINT, lambda *_: stop.update(flag=True))
     next_hop = None
@@ -112,13 +112,19 @@ def run(source, eng, printer):
                 break
             next_hop = t + E.HOP_S if next_hop is None else next_hop
             while t >= next_hop:
-                printer(eng.step(next_hop))
+                out = eng.step(next_hop)
+                printer(out)
+                if panel:
+                    for block, text in panel.update(out, eng):
+                        printer.line(out["t"], f"{R}{B}ALARM [{block}] {text}{N}")
                 next_hop += E.HOP_S
             if pkt is not None:
                 eng.ingest(pkt)
     finally:
         eng.save_state()
         printer.close()
+        if panel:
+            panel.close()
 
 
 def write_report(path, printer, eng, sources):
@@ -160,6 +166,11 @@ def main():
         p.add_argument("--sta-mac", help="MAC nadajnika (domyślnie wykrywany)")
         p.add_argument("--changes-only", action="store_true", help="wypisuj tylko zmiany")
         p.add_argument("--log", help="dopisuj pełne wyniki co sekundę (JSONL)")
+        p.add_argument("--panel", nargs="?", type=int, const=8000, default=None, metavar="PORT",
+                       help="panel alarmowy w przeglądarce (domyślnie port 8000)")
+        p.add_argument("--bez-przegladarki", action="store_true", help="panel: nie otwieraj przeglądarki")
+        p.add_argument("--godziny-zamkniecia", default="", metavar="22:00-06:00,...",
+                       help="panel: godziny, w których strefa jest zamknięta")
     args = ap.parse_args()
 
     calib = args.calib_s if args.calib_s is not None else (0.0 if args.baseline else args.calib_default)
@@ -167,17 +178,24 @@ def main():
     eng = E.Engine(sta_mac=args.sta_mac, state_path=args.state, hist_s=args.history, log=say,
                    baseline_path=args.baseline, calib_s=calib, baseline_out=args.save_baseline if calib else None)
 
+    panel = None
+    if args.panel and args.mode != "report":
+        from panel import Panel
+        panel = Panel(args.panel, closed_hours=[h for h in args.godziny_zamkniecia.split(",") if h],
+                      open_browser=not args.bez_przegladarki)
+        say("# " + panel.describe())
+
     if args.mode == "live":
         src = UdpSource(parse_ports(args.udp_ports, args.udp_port), args.udp_host)
         say(f"# na żywo: {src.describe()} (nadawca: esp_workshop/esp.sh stream); Ctrl+C kończy")
         if calib:
             print(f"{Y}{B}KALIBRACJA: sala musi być pusta przez pierwsze {calib:.0f} s (liczone od rozpoznania łączy).{N}", flush=True)
-        run(src, eng, Printer(args.changes_only, log=args.log))
+        run(src, eng, Printer(args.changes_only, log=args.log), panel)
         say(f"# historia zapisana w {args.state}")
     elif args.mode == "replay":
         src = ReplaySource(args.paths, speed=args.speed)
         say(f"# odtwarzanie: {src.describe()}, tempo {'max' if args.speed == 0 else f'{args.speed}×'}")
-        run(src, eng, Printer(args.changes_only, log=args.log))
+        run(src, eng, Printer(args.changes_only, log=args.log), panel)
     else:
         src = ReplaySource(args.paths, speed=0, keep_gaps=True)
         pr = Printer(quiet=True, log=args.log)

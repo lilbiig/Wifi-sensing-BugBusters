@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CSI · panel bezpieczeństwa</title>
+<style>
+:root{--bg:#0d1014;--panel:#151a20;--line:#262d36;--ink:#e8ecf1;--mute:#8b95a3;--ok:#3ccf8e;--alarm:#ff3b3b;--warn:#ffb020;--accent:#4aa8ff}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:hidden}
+header{display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:12px 20px;border-bottom:1px solid var(--line);background:#10141a}
+header h1{font-size:19px;margin:0;font-weight:650;letter-spacing:-.01em}
+.clock{font-variant-numeric:tabular-nums;font-size:19px;font-weight:600}
+.pill{padding:4px 10px;border-radius:999px;background:#1d242d;color:var(--mute);font-size:13px;white-space:nowrap}
+.pill.live{color:var(--ok)}.pill.off{color:var(--alarm)}
+.links{color:var(--mute);font-size:13px;margin-left:auto}
+.links b{color:var(--ink);font-variant-numeric:tabular-nums}
+main{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;padding:16px 20px}
+.tiles{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:14px;align-content:start}
+.tile{grid-column:span 2;position:relative;background:#000;border:2px solid var(--line);border-radius:12px;overflow:hidden;aspect-ratio:16/10}
+.tile:nth-child(4),.tile:nth-child(5){grid-column:span 3;aspect-ratio:24/10}
+.tile video,.tile .ph{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.tile .ph{background:radial-gradient(circle at 30% 20%,#1c2430,#07090c);display:grid;place-items:center;color:var(--mute);font-size:14px}
+.smoke{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity 1s;background:radial-gradient(ellipse at 30% 70%,rgba(190,190,190,.85),rgba(120,120,120,.6) 45%,rgba(80,80,80,.75));}
+.tile.dym .smoke{opacity:1}.tile.dym video{filter:blur(6px) grayscale(.7) brightness(.8)}
+.top{position:absolute;left:0;right:0;top:0;display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:10px 12px;background:linear-gradient(rgba(0,0,0,.75),transparent)}
+.top h2{margin:0;font-size:16px;font-weight:650}
+.top p{margin:2px 0 0;font-size:12.5px;color:#c9d1db}
+.badge{padding:4px 10px;border-radius:6px;font-size:12px;font-weight:700;letter-spacing:.04em;background:rgba(60,207,142,.18);color:var(--ok);white-space:nowrap}
+.bottom{position:absolute;left:0;right:0;bottom:0;padding:10px 12px;background:linear-gradient(transparent,rgba(0,0,0,.85));display:flex;justify-content:space-between;align-items:flex-end;gap:10px}
+.bottom .detail{font-size:14px}
+.tile.alarm{border-color:var(--alarm);animation:pulse 1s infinite}
+.tile.alarm .badge{background:var(--alarm);color:#fff}
+.tile.alarm .bottom .detail{color:#fff;font-weight:650}
+.alarmtext{position:absolute;inset:0;display:none;place-items:center;pointer-events:none}
+.tile.alarm .alarmtext{display:grid}
+.alarmtext span{background:rgba(255,59,59,.88);color:#fff;font-weight:800;font-size:clamp(18px,2.4vw,30px);padding:6px 18px;border-radius:8px;letter-spacing:.06em}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(255,59,59,.0)}50%{box-shadow:0 0 0 6px rgba(255,59,59,.45)}}
+button{font:600 14px system-ui,sans-serif;color:var(--ink);background:#222a34;border:1px solid #333d49;border-radius:8px;padding:9px 12px;cursor:pointer;min-height:40px}
+button:hover{background:#2a3440}button.on{background:var(--warn);color:#111;border-color:var(--warn)}
+button.danger{background:var(--alarm);border-color:var(--alarm);color:#fff}
+button.small{min-height:32px;padding:5px 10px;font-size:13px}
+aside{display:flex;flex-direction:column;gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+.card h3{margin:0 0 10px;font-size:14px;color:var(--mute);font-weight:600}
+.flags{display:flex;flex-wrap:wrap;gap:6px}
+.flag{padding:5px 10px;border-radius:999px;background:#1d242d;color:#5d6773;font-size:13px}
+.flag.on{background:rgba(74,168,255,.18);color:var(--accent);font-weight:650}
+.flag.on.empty{background:rgba(60,207,142,.18);color:var(--ok)}
+.flag.on.hot{background:rgba(255,59,59,.2);color:var(--alarm)}
+.meter{display:grid;grid-template-columns:110px minmax(0,1fr) 70px;gap:8px;align-items:center;font-size:13px;margin-top:8px}
+.track{position:relative;height:10px;background:#1d242d;border-radius:5px;overflow:hidden}
+.track i{position:absolute;left:0;top:0;bottom:0;background:var(--accent);border-radius:5px;transition:width .4s}
+.track b{position:absolute;top:-2px;bottom:-2px;width:2px;background:#fff7}
+.meter .v{text-align:right;font-variant-numeric:tabular-nums;color:var(--mute)}
+.controls{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.controls .wide{grid-column:span 2}
+.log{list-style:none;margin:0;padding:0;max-height:330px;overflow:auto;font-size:13.5px}
+.log li{display:grid;grid-template-columns:62px minmax(0,1fr);gap:8px;padding:7px 0;border-top:1px solid var(--line)}
+.log time{color:var(--mute);font-variant-numeric:tabular-nums}
+.log .alarm b{color:var(--alarm)}.log .info{color:var(--mute)}.log .zdarzenie b{color:var(--warn)}
+.calib{display:none;margin-top:6px}
+.calib.on{display:block}
+.calib .track i{background:var(--warn)}
+@media(max-width:1100px){main{grid-template-columns:minmax(0,1fr)}.tile,.tile:nth-child(4),.tile:nth-child(5){grid-column:span 3;aspect-ratio:16/10}}
+@media(max-width:640px){.tile,.tile:nth-child(4),.tile:nth-child(5){grid-column:span 6;aspect-ratio:16/10}}
+</style>
+</head>
+<body>
+<header>
+  <h1>CSI · panel bezpieczeństwa</h1>
+  <span class="clock" id="clock">--:--:--</span>
+  <span class="pill" id="mode">łączenie…</span>
+  <span class="pill" id="conn">brak połączenia</span>
+  <span class="links" id="links"></span>
+</header>
+<main>
+  <section class="tiles" id="tiles"></section>
+  <aside>
+    <div class="card">
+      <h3>Stan sali (CSI)</h3>
+      <div class="flags" id="flags"></div>
+      <div class="calib" id="calib"><div class="meter"><span>kalibracja</span><div class="track"><i id="calibbar"></i></div><span class="v" id="calibtxt"></span></div></div>
+      <div id="meters"></div>
+    </div>
+    <div class="card">
+      <h3>Sterowanie (prezentacja)</h3>
+      <div class="controls">
+        <button id="cam" class="wide">Włącz kamerę</button>
+        <button id="card">Odbij kartę</button>
+        <button id="smoke">Dym: wył.</button>
+        <button id="zone">Strefa: wg godzin</button>
+        <button id="nocard">Wejście bez karty: wył.</button>
+        <button id="ack" class="danger wide">Potwierdź wszystkie alarmy</button>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Dziennik</h3>
+      <ul class="log" id="log"></ul>
+    </div>
+  </aside>
+</main>
+<script>
+{
+const ORDER=["wejscie_karta","zadymienie","strefa_zamknieta","wzmozony_ruch","anomalie"];
+const FLAGS=[["nikogo_nie_ma","nikogo nie ma","empty"],["ktos_jest","ktoś jest",""],["ktos_idzie","ktoś idzie",""],
+  ["wiecej_niz_jedna_osoba","więcej niż 1 osoba",""],["idzie_wiecej_niz_jedna","idzie więcej niż 1",""],["wzmozony_ruch","wzmożony ruch","hot"]];
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let stream=null,state=null,lastAlarmKeys=new Set(),audio=null;
+
+$("tiles").innerHTML=ORDER.map(k=>`<div class="tile" id="t-${k}">
+  <div class="ph">kamera wyłączona</div><video muted playsinline></video><div class="smoke"></div>
+  <div class="alarmtext"><span>ALARM</span></div>
+  <div class="top"><div><h2></h2><p></p></div><span class="badge">CZUWANIE</span></div>
+  <div class="bottom"><span class="detail"></span>${k==="wejscie_karta"?'<button class="small" data-act="card">Odbij kartę</button>':''}<button class="small ackbtn" data-blok="${k}" hidden>Potwierdź</button></div>
+</div>`).join("");
+
+const post=(path)=>fetch(path,{method:"POST"}).catch(()=>{});
+document.addEventListener("click",e=>{
+  const b=e.target.closest("button");if(!b)return;
+  if(b.dataset.act==="card")post("/api/karta");
+  if(b.dataset.blok)post("/api/potwierdz?blok="+b.dataset.blok);
+});
+$("card").onclick=()=>post("/api/karta");
+$("ack").onclick=()=>post("/api/potwierdz?blok=wszystkie");
+$("smoke").onclick=()=>post("/api/dym?stan="+(state&&state.wejscia.dym?0:1));
+$("nocard").onclick=()=>post("/api/bez_karty?stan="+(state&&state.wejscia.bez_karty?0:1));
+$("zone").onclick=()=>{const z=state?state.wejscia.strefa:"auto";post("/api/strefa?stan="+(z==="auto"?1:z===true?0:"auto"))};
+$("cam").onclick=async()=>{
+  try{
+    if(!audio)audio=new (window.AudioContext||window.webkitAudioContext)();
+    if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+    else stream=await navigator.mediaDevices.getUserMedia({video:{width:1280,height:720},audio:false});
+    document.querySelectorAll(".tile video").forEach(v=>{v.srcObject=stream;if(stream)v.play()});
+    document.querySelectorAll(".tile .ph").forEach(p=>p.hidden=!!stream);
+    $("cam").textContent=stream?"Wyłącz kamerę":"Włącz kamerę";
+  }catch(err){$("cam").textContent="Kamera niedostępna: "+err.name}
+};
+function beep(){
+  if(!audio)return;
+  const o=audio.createOscillator(),g=audio.createGain();o.type="square";o.frequency.value=880;
+  g.gain.setValueAtTime(.08,audio.currentTime);g.gain.exponentialRampToValueAtTime(.0001,audio.currentTime+.5);
+  o.connect(g).connect(audio.destination);o.start();o.stop(audio.currentTime+.5);
+}
+function meter(name,val,max,marks,fmt){
+  const p=v=>Math.max(0,Math.min(100,v/max*100));
+  return `<div class="meter"><span>${name}</span><div class="track"><i style="width:${p(val||0)}%"></i>${marks.map(m=>`<b style="left:${p(m)}%"></b>`).join("")}</div><span class="v">${fmt(val||0)}</span></div>`;
+}
+const lg=v=>Math.log10(Math.max(1,v));
+function render(s){
+  state=s;
+  $("clock").textContent=s.czas||"--:--:--";
+  $("mode").textContent="podstawa: "+(s.mode||"–");
+  const calib=s.kalibracja;
+  $("calib").classList.toggle("on",!!calib);
+  if(calib){$("calibbar").style.width=(100*(1-calib.zostalo/calib.razem))+"%";$("calibtxt").textContent=calib.zostalo.toFixed(0)+" s"}
+  $("links").innerHTML=Object.entries(s.lacza||{}).map(([k,v])=>`${esc(k)} <b>${v}</b>/s`).join(" &nbsp; ");
+  $("flags").innerHTML=FLAGS.map(([k,n,c])=>`<span class="flag ${s.flagi&&s.flagi[k]?"on "+c:""}">${n}</span>`).join("");
+  const c=s.cechy||{},pr=s.progi||{};
+  $("meters").innerHTML=meter("ruch",c.ruch,1,[pr.obecnosc_ruch,pr.ruch],v=>(100*v).toFixed(0)+"%")+
+    meter("energia ruchu",lg(c.energia),lg(30),[lg(pr.wiele_osob),lg(pr.wzmozony)],()=>(c.energia||0).toFixed(1)+"×")+
+    meter("zmiana kanału",lg(c.zmiana_kanalu),lg(300),[lg(pr.zmiana_kanalu)],()=>(c.zmiana_kanalu||0).toFixed(0)+"×");
+  const w=s.wejscia||{};
+  $("smoke").textContent="Dym: "+(w.dym?"WŁĄCZONY":"wył.");$("smoke").classList.toggle("on",!!w.dym);
+  $("zone").textContent="Strefa: "+(w.strefa==="auto"?"wg godzin"+(w.strefa_zamknieta?" (zamknięta)":""):w.strefa?"ZAMKNIĘTA":"otwarta");
+  $("zone").classList.toggle("on",!!w.strefa_zamknieta);
+  $("nocard").textContent="Wejście bez karty: "+(w.bez_karty?"alarm":"wył.");$("nocard").classList.toggle("on",!!w.bez_karty);
+  const now=new Set();
+  for(const k of ORDER){
+    const b=(s.bloki||{})[k];if(!b)continue;
+    const el=$("t-"+k),alarm=b.status==="ALARM";
+    if(alarm)now.add(k+b.od);
+    el.classList.toggle("alarm",alarm);
+    el.classList.toggle("dym",k==="zadymienie"&&!!w.dym);
+    el.querySelector("h2").textContent=b.tytul;
+    el.querySelector("p").textContent=b.opis;
+    el.querySelector(".badge").textContent=alarm?"ALARM od "+b.od:"CZUWANIE";
+    el.querySelector(".detail").textContent=b.detail||"";
+    el.querySelector(".ackbtn").hidden=!alarm;
+  }
+  for(const k of now)if(!lastAlarmKeys.has(k)){beep();break}
+  lastAlarmKeys=now;
+  $("log").innerHTML=(s.dziennik||[]).map(e=>`<li class="${esc(e.poziom)}"><time>${esc(e.czas)}</time><span><b>${esc(e.tytul)}</b> · ${esc(e.tekst)}</span></li>`).join("")||'<li class="info"><time></time><span>brak wpisów</span></li>';
+}
+async function poll(){
+  try{
+    const r=await fetch("/api/stan",{cache:"no-store"});render(await r.json());
+    $("conn").textContent="połączono";$("conn").className="pill live";
+  }catch(e){$("conn").textContent="brak połączenia z programem";$("conn").className="pill off"}
+  setTimeout(poll,500);
+}
+poll();
+}
+</script>
+</body>
+</html>

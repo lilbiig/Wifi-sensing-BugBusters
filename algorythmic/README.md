@@ -38,6 +38,33 @@ Gdy nadawca działa osobno (np. `./esp.sh stream` w innym terminalu albo na inny
 Kalibrację trzeba powtórzyć po przestawieniu płytek albo w innej sesji. Podstawa sprzed 30 minut z tej samej
 sali już nie pasowała.
 
+## Panel alarmowy (prezentacja)
+
+```bash
+.venv/bin/python scan.py --panel                                      # na żywo: terminal + panel w przeglądarce
+.venv/bin/python realtime.py replay nagranie.csv --calib-s 20 --panel  # zapas: to samo z nagrania, w tempie rzeczywistym
+```
+
+Panel otwiera się sam pod `http://127.0.0.1:8000` (`--panel 8080`: inny port, `--bez-przegladarki`: bez otwierania).
+Obraz z kamery laptopa (przycisk „Włącz kamerę”) jest pokazany w pięciu blokach, po jednym na scenariusz:
+
+| blok | ALARM, gdy | gaśnie |
+|---|---|---|
+| Wejście na kartę | w ciągu 15 s od odbicia karty pojawi się więcej niż jedna osoba w ruchu albo zdarzenie „weszło więcej niż jedna osoba”; opcjonalnie wejście do pustej sali bez karty | po 20 s albo po potwierdzeniu |
+| Pomieszczenie zadymione | dym włączony i ktoś jest w sali (CSI nie potrzebuje widoczności; obraz w bloku jest wtedy „zadymiony”) | 5 s po ustaniu warunku |
+| Strefa zamknięta | strefa zamknięta (przełącznik albo `--godziny-zamkniecia 22:00-06:00`) i ktoś jest w sali | 5 s po ustaniu warunku |
+| Wzmożony ruch | flaga „wzmożony ruch” | 5 s po ustaniu warunku |
+| Anomalie | każda nowa anomalia (skok kanału, RSSI, brak danych, zmiana otoczenia…) | po 20 s albo po potwierdzeniu |
+
+Potwierdzony alarm warunkowy milknie, dopóki warunek nie ustąpi. Nowy alarm daje sygnał dźwiękowy (po pierwszym
+kliknięciu na stronie). Z boku są: flagi CSI, paski ruchu, energii i zmiany kanału z progami, postęp kalibracji
+i dziennik. Przyciski do prezentacji: „Odbij kartę”, „Dym”, „Strefa” (wg godzin / zamknięta / otwarta),
+„Wejście bez karty” i „Potwierdź wszystkie alarmy”. Panel nie potrzebuje internetu.
+
+Te same akcje są dostępne przez API (np. dla prawdziwego czytnika kart):
+`curl -X POST http://127.0.0.1:8000/api/karta`, `…/api/dym?stan=1`, `…/api/strefa?stan=1|0|auto`,
+`…/api/potwierdz?blok=wszystkie`, stan: `curl http://127.0.0.1:8000/api/stan`.
+
 ## Flagowanie z pliku
 
 ```bash
@@ -103,6 +130,8 @@ z trafnych sekund przy włączonej i wyłączonej flagi:
 |---|---|
 | `scan.py` | uruchomienie skanowania: nadawca esp_workshop + podgląd flag w terminalu |
 | `realtime.py` | CLI: `live` (strumień UDP), `replay`, `report` |
+| `panel.py` | panel alarmowy: scenariusze, alarmy, serwer HTTP i API |
+| `web/panel.html` | strona panelu (kamera w blokach, flagi, sterowanie, dziennik) |
 | `rt_engine.py` | silnik: łącza, historia 5 min, podstawa i kalibracja, flagi, potwierdzanie, zdarzenia, anomalie |
 | `rt_sources.py` | źródła pakietów: strumień UDP z esp_workshop i pliki CSV |
 | `dsp.py` | normalizacja AGC, filtr Hampela, resampling, filtr, PCA |
