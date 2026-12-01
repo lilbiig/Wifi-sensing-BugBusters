@@ -1,0 +1,52 @@
+diff --git a/active_sta/main/Kconfig.projbuild b/active_sta/main/Kconfig.projbuild
+index 0430371..3654fba 100644
+--- a/active_sta/main/Kconfig.projbuild
++++ b/active_sta/main/Kconfig.projbuild
+@@ -26,6 +26,14 @@ menu "ESP32 CSI Tool Config"
+             However, this is not guaranteed depending on overhead such as Serial baud rate.
+             Minimum value: 1, Maximum value: 1000
+ 
++    config TX_LEGACY_RATE
++        bool "Transmit legacy 802.11g frames at fixed 24 Mbps (needed for passive receivers)"
++        default "y"
++        help
++            Disables 802.11n (HT) on the station and fixes the PHY rate to 24 Mbps OFDM.
++            ESP32 receivers in passive (promiscuous) mode do not report CSI for this
++            station's HT frames, so without this option only the AP gets CSI.
++
+     config SHOULD_COLLECT_CSI
+         bool "Should this ESP32 collect and print CSI data?"
+         default "n"
+diff --git a/active_sta/main/main.cc b/active_sta/main/main.cc
+index 21db4f3..41acd90 100644
+--- a/active_sta/main/main.cc
++++ b/active_sta/main/main.cc
+@@ -9,6 +9,7 @@
+ #include "esp_http_client.h"
+ #include "esp_log.h"
+ #include "nvs_flash.h"
++#include "esp_private/wifi.h"  // esp_wifi_internal_set_fix_rate (esp_workshop: TX_LEGACY_RATE)
+ 
+ #include "lwip/err.h"
+ #include "lwip/sys.h"
+@@ -145,9 +146,20 @@ void station_init() {
+ 
+     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
++#ifdef CONFIG_TX_LEGACY_RATE
++    // esp_workshop: nadawaj ramki 802.11g (bez HT/802.11n), żeby odbiornik w trybie
++    // passive też dostawał CSI — passive nie raportuje CSI z ramek HT tego nadajnika.
++    esp_err_t prot_err = esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G);
++    printf("TX_LEGACY_RATE: set_protocol(11b/g) -> %s\n", esp_err_to_name(prot_err));
++#endif
+     ESP_ERROR_CHECK(esp_wifi_start());
+ 
+     esp_wifi_set_ps(WIFI_PS_NONE);
++#ifdef CONFIG_TX_LEGACY_RATE
++    // stała prędkość OFDM 24 Mb/s: rate control nie zejdzie do 802.11b (DSSS nie niesie CSI)
++    esp_err_t rate_err = esp_wifi_internal_set_fix_rate(WIFI_IF_STA, true, WIFI_PHY_RATE_24M);
++    printf("TX_LEGACY_RATE: fix_rate(24M OFDM) -> %s\n", esp_err_to_name(rate_err));
++#endif
+ 
+     ESP_LOGI(TAG, "connect to ap SSID:%s password:%s", ESP_WIFI_SSID, ESP_WIFI_PASS);
+ }

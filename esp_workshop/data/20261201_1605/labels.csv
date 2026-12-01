@@ -1,0 +1,2 @@
+file,label,person,rep,start,duration_s,foreign_packets,TX1>RX1_pkt_s,TX1>RX1_rssi,TX1>RX1_motion,TX1>RX2_pkt_s,TX1>RX2_rssi,TX1>RX2_motion
+0/0_osoba1_01.csv,0,osoba1,1,2026-12-01T16:06:15,600.05,42563,51.4,-71.4,1.418,56.6,-69.9,1.568

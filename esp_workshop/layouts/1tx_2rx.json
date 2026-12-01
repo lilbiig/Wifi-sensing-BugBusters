@@ -1,0 +1,45 @@
+{
+  "_opis": "1 nadajnik (active_sta) + 2 odbiorniki: RX1 = active_ap, RX2 = passive (podsłuch). Oba odbiorniki na USB (2 porty). Łącza: TX1>RX1, TX1>RX2.",
+  "room": {
+    "name": "Sala demo",
+    "width_m": 6.0,
+    "height_m": 4.0
+  },
+  "nodes": [
+    {
+      "id": "TX1",
+      "role": "sta",
+      "x": 0.0,
+      "y": 2.0,
+      "mac": null
+    },
+    {
+      "id": "RX1",
+      "role": "ap",
+      "x": 6.0,
+      "y": 0.3,
+      "mac": null,
+      "port": null
+    },
+    {
+      "id": "RX2",
+      "role": "passive",
+      "x": 6.0,
+      "y": 3.7,
+      "mac": null,
+      "port": null
+    }
+  ],
+  "zones": {
+    "grid": {
+      "cols": 3,
+      "rows": 2
+    }
+  },
+  "live": {
+    "window_s": 2.0,
+    "fresnel_width_m": 0.6,
+    "presence_threshold": 3.0,
+    "crowd_factor": 2.5
+  }
+}
