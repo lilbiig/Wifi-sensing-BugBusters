@@ -7,33 +7,36 @@ bez uczenia maszynowego.
 ## Instalacja
 
 ```bash
-./setup_venv.sh            # .venv z numpy, scipy, pyserial
+./setup_venv.sh            # .venv z numpy, scipy, pyserial (pyserial potrzebny, gdy scan.py uruchamia nadawcę bezpośrednio)
 ```
 
 ## Test na żywo
 
-1. Podłącz oba odbiorniki przez USB i włącz nadajnik.
-2. **Opróżnij salę** i uruchom:
-   ```bash
-   .venv/bin/python realtime.py live                     # porty wykrywane same
-   .venv/bin/python realtime.py live --rx RX1=/dev/ttyUSB0 --rx RX2=/dev/ttyUSB1 --calib-s 30
-   ```
-3. Program rozpoznaje łącza (kilka sekund), potem **kalibruje pustą salę** (domyślnie 20 s, `--calib-s`).
-   Wynik zapisuje do `state/baseline.json`.
-4. Od tej chwili wypisuje flagi ze znacznikiem czasu: co sekundę albo tylko zmiany (`--changes-only`).
-   Pełne wyniki z cechami liczbowymi zapisuje `--log plik.jsonl`. Ctrl+C kończy.
+Dane na żywo pochodzą ze strumienia UDP z `esp_workshop` (`./esp.sh stream`, opis w `esp_workshop/STREAM_PROTOCOL.md`).
+Najprościej uruchomić wszystko jednym poleceniem:
 
-Kolejne uruchomienie w tej samej sesji może pominąć kalibrację: `--baseline state/baseline.json`.
+```bash
+.venv/bin/python scan.py                                  # odliczanie esp_workshop 10 s, kalibracja 20 s
+.venv/bin/python scan.py --delay 5 --calib-s 30           # inne opóźnienie startu i dłuższa kalibracja
+.venv/bin/python scan.py --rx RX1=/dev/ttyUSB0 --rx RX2=/dev/ttyUSB1   # porty odbiorników podane ręcznie
+.venv/bin/python scan.py --baseline state/baseline.json   # bez ponownej kalibracji (ta sama sesja)
+```
+
+1. `scan.py` uruchamia nadawcę `esp_workshop`. Gdy esp_workshop nie ma własnego `.venv`, ten sam
+   `tools/csi_record.py --stream` startuje bezpośrednio. Jego komunikaty, ewentualne pytanie o porty
+   i **odliczanie** (domyślnie 10 s, `--delay` zmienia) widać w terminalu. To czas na opuszczenie sali.
+2. Po odliczaniu ekran przełącza się na podgląd: rozpoznanie łączy, **kalibracja pustej sali** (pasek postępu,
+   `--calib-s`), potem flagi z czasem trwania, paski ruchu, energii i zmiany kanału, ostatnie zmiany flag,
+   zdarzenia, anomalie i status nadawcy.
+3. Ctrl+C kończy. Nadawca się zamyka, a zapisują się: historia (`state/live_state.json`), kalibracja
+   (`state/baseline.json`), raport zmian flag (`output/scan_<data>_raport.txt`) i log nadawcy (`state/esp_stream.log`).
+
+Gdy nadawca działa osobno (np. `./esp.sh stream` w innym terminalu albo na innym komputerze), wystarczy sam odbiór:
+`scan.py --no-sender` (podgląd) albo `realtime.py live` (zwykłe wypisywanie linii; `--udp-port`, `--udp-ports`,
+`--udp-host 0.0.0.0` dla innego komputera).
+
 Kalibrację trzeba powtórzyć po przestawieniu płytek albo w innej sesji. Podstawa sprzed 30 minut z tej samej
 sali już nie pasowała.
-
-```
-17:59:11  podstawa: pusty pokój
-17:59:11  NIKOGO NIE MA
-17:59:16  KTOŚ JEST
-17:59:18  zdarzenie: weszła jedna osoba (ruch od 17:59:13)
-17:59:20  KTOŚ JEST KTOŚ IDZIE
-```
 
 ## Flagowanie z pliku
 
@@ -98,9 +101,10 @@ z trafnych sekund przy włączonej i wyłączonej flagi:
 
 | plik | zawartość |
 |---|---|
-| `realtime.py` | CLI: `live`, `replay`, `report` |
+| `scan.py` | uruchomienie skanowania: nadawca esp_workshop + podgląd flag w terminalu |
+| `realtime.py` | CLI: `live` (strumień UDP), `replay`, `report` |
 | `rt_engine.py` | silnik: łącza, historia 5 min, podstawa i kalibracja, flagi, potwierdzanie, zdarzenia, anomalie |
-| `rt_sources.py` | źródła pakietów: porty USB (`MultiReader` z `esp_workshop/tools`) i pliki CSV |
+| `rt_sources.py` | źródła pakietów: strumień UDP z esp_workshop i pliki CSV |
 | `dsp.py` | normalizacja AGC, filtr Hampela, resampling, filtr, PCA |
 | `debounce.json` | liczby sekund potwierdzających flagi |
 | `state/` | historia i kalibracja (tworzone w trakcie działania, poza gitem) |

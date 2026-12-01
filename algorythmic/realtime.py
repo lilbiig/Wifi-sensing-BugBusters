@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Flagi CSI w czasie rzeczywistym (z płytek ESP32) albo z zadanego pliku.
+"""Flagi CSI w czasie rzeczywistym (strumień z esp_workshop) albo z zadanego pliku.
 
-  # na żywo: kalibracja pustej sali (domyślnie 20 s), potem wykrywanie; Ctrl+C kończy
+  # na żywo: odbiera strumień UDP z `esp_workshop/esp.sh stream` (RX1 -> :5001, RX2 -> :5002),
+  # kalibruje pustą salę (domyślnie 20 s), potem wykrywa; Ctrl+C kończy.
+  # Wszystko naraz (uruchomienie esp_workshop + estetyczny podgląd): .venv/bin/python scan.py
   .venv/bin/python realtime.py live
-  .venv/bin/python realtime.py live --rx RX1=/dev/ttyUSB0 --rx RX2=/dev/ttyUSB1 --calib-s 30
+  .venv/bin/python realtime.py live --udp-ports RX1=6001,RX2=6002 --calib-s 30
   .venv/bin/python realtime.py live --baseline state/baseline.json        # bez ponownej kalibracji
 
   # z pliku jako strumień (1 = tempo rzeczywiste, 0 = bez czekania)
@@ -21,7 +23,7 @@ from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rt_engine as E  # noqa: E402
-from rt_sources import ReplaySource, SerialSource  # noqa: E402
+from rt_sources import ReplaySource, UdpSource, parse_ports  # noqa: E402
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 TTY = sys.stdout.isatty()
@@ -135,9 +137,10 @@ def write_report(path, printer, eng, sources):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="mode", required=True)
-    lp = sub.add_parser("live", help="na żywo z odbiorników USB")
-    lp.add_argument("--rx", action="append", default=[], metavar="RX1=PORT", help="port odbiornika (domyślnie wykrywane)")
-    lp.add_argument("-b", "--baud", type=int, default=921600)
+    lp = sub.add_parser("live", help="na żywo ze strumienia UDP esp_workshop (./esp.sh stream)")
+    lp.add_argument("--udp-port", type=int, default=5001, help="port RX1, kolejne odbiorniki +1 (jak --stream-port)")
+    lp.add_argument("--udp-ports", default=None, metavar="RX1=5001,RX2=5002", help="porty ręcznie")
+    lp.add_argument("--udp-host", default="127.0.0.1", help="adres nasłuchu (0.0.0.0 = strumień z innego komputera)")
     rp = sub.add_parser("replay", help="plik odtwarzany jak strumień na żywo")
     rp.add_argument("paths", nargs="+", help="pliki CSV albo katalogi z nagraniami")
     rp.add_argument("--speed", type=float, default=1.0, help="1 = tempo rzeczywiste, 0 = bez czekania")
@@ -165,8 +168,8 @@ def main():
                    baseline_path=args.baseline, calib_s=calib, baseline_out=args.save_baseline if calib else None)
 
     if args.mode == "live":
-        src = SerialSource(dict(x.split("=", 1) for x in args.rx), args.baud)
-        say(f"# na żywo: {src.describe()}; Ctrl+C kończy")
+        src = UdpSource(parse_ports(args.udp_ports, args.udp_port), args.udp_host)
+        say(f"# na żywo: {src.describe()} (nadawca: esp_workshop/esp.sh stream); Ctrl+C kończy")
         if calib:
             print(f"{Y}{B}KALIBRACJA: sala musi być pusta przez pierwsze {calib:.0f} s (liczone od rozpoznania łączy).{N}", flush=True)
         run(src, eng, Printer(args.changes_only, log=args.log))

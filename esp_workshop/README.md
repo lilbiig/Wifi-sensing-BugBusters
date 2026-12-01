@@ -258,6 +258,8 @@ Ciągłe czytanie wszystkich odbiorników bez etykiet, powtórzeń i zapisu do p
 
 Inne porty: `-- --stream-port 6000` (kolejne +1) albo `-- --stream-ports RX1=7001,RX2=7002`. Inny komputer w sieci: `-- --stream-host 192.168.1.20`.
 
+Przed startem strumienia jest odliczanie (`--countdown`, domyślnie **10 s**, tak samo jak przed każdym nagraniem w `record`). Inna wartość: `-- --countdown 3`, bez odliczania: `-- --countdown 0`. Pakiety z czasu odliczania są odrzucane.
+
 Odbiór: `tools/stream_reader.py` zamienia strumień z powrotem w zwykły CSV z nagłówkiem:
 
 ```bash

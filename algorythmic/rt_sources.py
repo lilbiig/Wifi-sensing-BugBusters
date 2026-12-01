@@ -2,21 +2,19 @@
 
 * ReplaySource – odtwarza nagrania CSV (format `esp.sh record` stary i nowy, a także `esp.sh capture`)
   jako jeden ciągły strumień: nagrania układane chronologicznie i (domyślnie) sklejane bez przerw.
-* SerialSource – czyta linie CSI_DATA z odbiorników na USB (MultiReader z esp_workshop/tools).
+* UdpSource – odbiera strumień UDP z `./esp.sh stream` (esp_workshop), czyli dane na żywo.
 
 Oba zwracają krotki (t, Packet, etykieta_nagrania).
 """
 import csv
 import glob
 import os
-import sys
 import time
 from collections import namedtuple
 
 import numpy as np
 
 Packet = namedtuple("Packet", "t rx role mac rssi nf sec raw")
-TOOLS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "esp_workshop", "tools")
 
 
 def parse_fields(f, t, rx):
@@ -130,35 +128,71 @@ class ReplaySource:
                 yield t, p._replace(t=t), r["name"]
 
 
-# ------------------------------------------------------------------ porty szeregowe
-class SerialSource:
-    def __init__(self, port_map=None, baud=921600):
-        sys.path.insert(0, os.path.abspath(TOOLS))
-        from csi_common import MultiReader, list_ports
-        if not port_map:
-            ports = list_ports()
-            if not ports:
-                raise SystemExit("Nie widzę żadnego portu ESP32 (/dev/ttyUSB*, /dev/cu.usbserial*). Podaj --rx RX1=PORT.")
-            port_map = {f"RX{i + 1}": p for i, p in enumerate(ports)}
-        self.port_map = port_map
-        self.reader = MultiReader(port_map, baud)
+# ------------------------------------------------------------------ strumień UDP z esp_workshop
+class UdpSource:
+    """Odbiór strumienia z `./esp.sh stream` (esp_workshop/STREAM_PROTOCOL.md).
+
+    Jeden datagram = jedna linia CSV z 32 kolumnami (jak w plikach nagrań, bez nagłówka).
+    Domyślnie RX1 -> 127.0.0.1:5001, RX2 -> 127.0.0.1:5002. Czas pakietu = kolumna pc_time.
+    """
+
+    def __init__(self, ports=None, host="127.0.0.1"):
+        import socket
+        self.ports = ports or {"RX1": 5001, "RX2": 5002}
+        self.host = host
+        self.socks = {}
+        for rx, port in self.ports.items():
+            sk = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sk.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
+            try:
+                sk.bind((host, port))
+            except OSError as e:
+                raise SystemExit(f"Nie mogę nasłuchiwać na {host}:{port} ({e}). Czy inny program używa tego portu?")
+            sk.setblocking(False)
+            self.socks[sk] = rx
+        self.count = {rx: 0 for rx in self.ports}       # poprawne pakiety per odbiornik
+        self.bad = 0                                      # odrzucone linie
+        self.last = {}                                    # rx -> czas ostatniego pakietu (zegar lokalny)
 
     def describe(self):
-        return ", ".join(f"{k}={v}" for k, v in self.port_map.items())
+        return ", ".join(f"{rx}=udp://{self.host}:{p}" for rx, p in self.ports.items())
 
     def __iter__(self):
+        import select
         try:
             while True:
-                if self.reader.errors:
-                    raise SystemExit(f"Błąd portu: {self.reader.errors}")
-                items = self.reader.get_all()
-                if not items:
-                    time.sleep(0.02)
-                    yield time.time(), None, "live"      # tyknięcie zegara bez pakietu
+                ready, _, _ = select.select(list(self.socks), [], [], 0.1)
+                if not ready:
+                    yield time.time(), None, "live"       # tyknięcie zegara bez pakietu
                     continue
-                for t, rx, line in items:
-                    p = parse_fields(line.split(","), t, rx)
-                    if p is not None:
-                        yield t, p, "live"
+                for sk in ready:
+                    while True:
+                        try:
+                            data = sk.recv(65535)
+                        except BlockingIOError:
+                            break
+                        f = data.decode("ascii", errors="replace").rstrip().split(",")
+                        p = None
+                        if len(f) == 32 and f[6] == "CSI_DATA":
+                            try:
+                                p = parse_fields(f[6:], float(f[0]), f[4] or self.socks[sk])
+                            except ValueError:
+                                p = None
+                        if p is None:
+                            self.bad += 1
+                            continue
+                        self.count[self.socks[sk]] = self.count.get(self.socks[sk], 0) + 1
+                        self.last[self.socks[sk]] = time.time()
+                        yield p.t, p, "live"
         finally:
-            self.reader.stop()
+            for sk in self.socks:
+                sk.close()
+
+
+def parse_ports(spec, base=5001, rx_ids=("RX1", "RX2")):
+    """'RX1=5001,RX2=5002' albo kolejne porty od base (tak jak --stream-port w esp_workshop)."""
+    out = {rx: base + i for i, rx in enumerate(rx_ids)}
+    for item in filter(None, (spec or "").split(",")):
+        rx, port = item.split("=", 1)
+        out[rx.strip()] = int(port)
+    return out

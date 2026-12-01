@@ -199,6 +199,12 @@ def stream(args, lay):
         print(f"  {rx} ({port_map[rx]})  →  udp://{args.stream_host}:{port}")
     print(f"  kolumny: pc_time,label,person,rep,rx,link,{CSI_HEADER}")
     print(f"  odbiór:  .venv/bin/python tools/stream_reader.py --port {next(iter(targets.values()))}\n")
+    for i in range(args.countdown, 0, -1):          # opóźnienie startu (--countdown)
+        print(f"\r  Start strumienia za {i} s…   ", end="", flush=True)
+        time.sleep(1)
+    if args.countdown > 0:
+        print("\r  Start strumienia.            ", flush=True)
+    reader.get_all()                                  # odrzuć to, co zebrało się w trakcie odliczania
     sent = {rx: 0 for rx in targets}
     sec = {rx: 0 for rx in targets}
     errors = 0
@@ -244,7 +250,8 @@ def main():
     ap.add_argument("--person", default=None)
     ap.add_argument("--labels", default=None, help="etykiety po przecinku (domyślnie: pusty + strefy z układu)")
     ap.add_argument("--duration", type=float, default=20, help="długość nagrania [s]")
-    ap.add_argument("--countdown", type=int, default=3)
+    ap.add_argument("--countdown", type=int, default=10,
+                    help="opóźnienie startu nagrywania/strumienia [s] (domyślnie 10)")
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--auto", action="store_true", help="cały plan bez Enter (przerwa = --pause)")
     ap.add_argument("--pause", type=float, default=6)

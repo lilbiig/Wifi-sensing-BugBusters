@@ -29,6 +29,8 @@ Kolejność startu nie ma znaczenia. Detektor można włączać, wyłączać i r
 ./esp.sh stream -- --stream-host 192.168.1.20     # detektor na innym komputerze w sieci
 ```
 
+Po wypisaniu portów nadawca odlicza `--countdown` sekund (domyślnie 10, `-- --countdown 0` = od razu) i dopiero potem zaczyna wysyłać. Pakiety z czasu odliczania są odrzucane.
+
 Nadawca po starcie wypisuje, który odbiornik idzie na który port, oraz listę kolumn. W trakcie pokazuje pasek `● LIVE` z liczbą pakietów na sekundę dla każdego portu.
 
 ## 3. Transport: zasady dla odbiorcy
