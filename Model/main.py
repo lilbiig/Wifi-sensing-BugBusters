@@ -1,0 +1,434 @@
+"""
+Main CLI Application (Python 3.14.7) for 2-RX ESP32 Wi-Fi CSI Sensing.
+
+Provides:
+  - `prepare-shd`   : Adapt real measured SHD-HAR RAW CSVs (`front` + `side`) into `Model/data`
+  - `generate-demo` : Generate realistic synthetic 1TX-2RX ESP32-CSI-Tool CSV datasets
+  - `inspect`       : Parse & inspect paired RX1/RX2 CSV streams and window shapes
+  - `supervised`    : Workflow 1 — Train End-to-End Small 2D CNN Classifier
+  - `ssl`           : Workflow 2 — Self-Supervised Pretraining on Raw CSI + Classic Classifier
+  - `both`          : Run both workflows back-to-back and compare validation accuracy
+  - `predict`       : Classify a pair of RX1 & RX2 CSV files using any saved checkpoint
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+import torch
+
+MODEL_DIR = Path(__file__).resolve().parent
+if str(MODEL_DIR) not in sys.path:
+    sys.path.insert(0, str(MODEL_DIR))
+
+from csi_fetcher import (  # noqa: E402
+    FetchConfig,
+    discover_dual_rx_pairs,
+    load_dual_rx_dataset,
+    parse_esp32_csi_csv,
+)
+from demo_data import generate_demo_dataset  # noqa: E402
+from shd_har_data import prepare_shd_har_dataset  # noqa: E402
+from workflow_ssl import (  # noqa: E402
+    SSLConfig,
+    predict_with_ssl_checkpoint,
+    run_ssl_workflow,
+)
+from workflow_supervised import (  # noqa: E402
+    SupervisedConfig,
+    predict_with_supervised_checkpoint,
+    run_supervised_workflow,
+)
+
+
+def _add_fetch_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--tx-mac", type=str, default=None, help="Optional TX ESP32 MAC filter")
+    p.add_argument("--resample-hz", type=float, default=50.0, help="Uniform sync grid rate (Hz)")
+    p.add_argument("--window-size", type=int, default=64, help="Packets/steps per CSI window")
+    p.add_argument("--window-stride", type=int, default=32, help="Sliding window step size")
+    p.add_argument(
+        "--amp-only",
+        action="store_true",
+        help="Use amplitude only (2 channels: RX1+RX2) instead of amplitude+sanitized phase (4 channels)",
+    )
+    p.add_argument(
+        "--lltf52-only",
+        action="store_true",
+        help="Extract only the 52 LLTF subcarriers even from 384-byte 40MHz HT captures",
+    )
+    p.add_argument(
+        "--max-sessions-per-class",
+        type=int,
+        default=None,
+        help="Optional cap on loaded sessions per class (useful when pointing directly at 12,000+ raw CSVs)",
+    )
+
+
+def _build_fetch_cfg(args: argparse.Namespace) -> FetchConfig:
+    return FetchConfig(
+        tx_mac=args.tx_mac,
+        resample_hz=args.resample_hz,
+        window_size=args.window_size,
+        window_stride=args.window_stride,
+        include_phase=not args.amp_only,
+        lltf52_only=args.lltf52_only,
+        max_sessions_per_class=args.max_sessions_per_class,
+    )
+
+
+def cmd_prepare_shd(args: argparse.Namespace) -> None:
+    prepare_shd_har_dataset(
+        shd_root=args.shd_root,
+        out_dir=args.data_dir,
+        classes=args.classes,
+        labeled_per_class=args.labeled_per_class,
+        raw_per_class=args.raw_per_class,
+        min_duration_sec=args.min_duration_sec,
+        mode=args.mode,
+        seed=args.seed,
+    )
+
+
+def cmd_generate_demo(args: argparse.Namespace) -> None:
+    generate_demo_dataset(
+        base_dir=args.data_dir,
+        sessions_per_class=args.sessions_per_class,
+        raw_sessions=args.raw_sessions,
+        duration_sec=args.duration_sec,
+    )
+
+
+def cmd_inspect(args: argparse.Namespace) -> None:
+    fcfg = _build_fetch_cfg(args)
+    pairs = discover_dual_rx_pairs(args.rx1_dir, args.rx2_dir)
+    print(f"Found {len(pairs)} matched (RX1, RX2) CSV session pairs:")
+
+    shown = 0
+    for p1, p2, lbl in pairs:
+        if shown >= 8:
+            break
+        try:
+            s1 = parse_esp32_csi_csv(p1, fcfg)
+            s2 = parse_esp32_csi_csv(p2, fcfg)
+        except ValueError:
+            continue
+        dur1 = float(s1.timestamps_sec.max() - s1.timestamps_sec.min())
+        dur2 = float(s2.timestamps_sec.max() - s2.timestamps_sec.min())
+        sync_mode = "real_timestamp" if (s1.real_time_valid and s2.real_time_valid) else "relative_local"
+        print(
+            f"  - [{lbl or 'unlabeled':<10}] "
+            f"RX1={p1.name} ({len(s1.rssi)} pkts, {dur1:.1f}s) | "
+            f"RX2={p2.name} ({len(s2.rssi)} pkts, {dur2:.1f}s) | "
+            f"subcarriers={s1.amplitude.shape[1]} | sync={sync_mode} | TX={sorted(s1.macs)}/{sorted(s2.macs)}"
+        )
+        shown += 1
+    if len(pairs) > shown:
+        print(f"  ... ({len(pairs) - shown} more pairs)")
+
+    bundle = load_dual_rx_dataset(args.rx1_dir, args.rx2_dir, config=fcfg, require_labels=False)
+    print(
+        f"\nWindowed Tensor Shape: X={bundle.X.shape} "
+        f"(N_windows, Channels, Time, Subcarriers) across {len(bundle.session_names)} sessions"
+    )
+    if bundle.y is not None and bundle.class_names:
+        win_counts = {cls: int((bundle.y == i).sum()) for i, cls in enumerate(bundle.class_names)}
+        sess_counts = {
+            cls: len(set(bundle.session_ids[bundle.y == i].tolist()))
+            for i, cls in enumerate(bundle.class_names)
+        }
+        print(f"Window Distribution:   {win_counts}")
+        print(f"Session Distribution:  {sess_counts}")
+    else:
+        print("Labels:                Unlabeled / Raw dataset")
+
+
+def cmd_supervised(args: argparse.Namespace) -> None:
+    fcfg = _build_fetch_cfg(args)
+    tcfg = SupervisedConfig(
+        epochs=args.epochs,
+        batch_size=args.batch_size,
+        lr=args.lr,
+        embed_dim=args.embed_dim,
+        cv_folds=args.cv_folds,
+        seed=args.seed,
+    )
+    run_supervised_workflow(
+        labeled_rx1_dir=args.rx1_dir,
+        labeled_rx2_dir=args.rx2_dir,
+        checkpoint_path=args.checkpoint,
+        fetch_cfg=fcfg,
+        train_cfg=tcfg,
+    )
+
+
+def cmd_ssl(args: argparse.Namespace) -> None:
+    fcfg = _build_fetch_cfg(args)
+    scfg = SSLConfig(
+        ssl_epochs=args.ssl_epochs,
+        batch_size=args.batch_size,
+        lr=args.lr,
+        embed_dim=args.embed_dim,
+        classifier_type=args.classifier,
+        cv_folds=args.cv_folds,
+        raw_only_pretrain=args.ssl_raw_only,
+        seed=args.seed,
+    )
+    run_ssl_workflow(
+        labeled_rx1_dir=args.rx1_dir,
+        labeled_rx2_dir=args.rx2_dir,
+        raw_rx1_dir=args.raw_rx1_dir,
+        raw_rx2_dir=args.raw_rx2_dir,
+        checkpoint_path=args.checkpoint,
+        fetch_cfg=fcfg,
+        ssl_cfg=scfg,
+    )
+
+
+def cmd_both(args: argparse.Namespace) -> None:
+    data_root = Path(args.data_dir)
+    labeled_rx1 = data_root / "labeled" / "rx1"
+    labeled_rx2 = data_root / "labeled" / "rx2"
+    raw_rx1 = data_root / "raw" / "rx1"
+    raw_rx2 = data_root / "raw" / "rx2"
+    default_shd = MODEL_DIR / "SHD-HAR-Dataset-main"
+
+    if not labeled_rx1.exists() or not labeled_rx2.exists():
+        if (default_shd / "raw" / "front").exists():
+            print(f"[Setup] Preparing real measured SHD-HAR dataset into '{data_root}'...\n")
+            prepare_shd_har_dataset(shd_root=default_shd, out_dir=data_root, seed=args.seed)
+        else:
+            print(f"[Setup] No dataset found at '{data_root}'; generating synthetic 1TX-2RX demo CSVs...\n")
+            generate_demo_dataset(base_dir=data_root)
+        print()
+
+    fcfg = _build_fetch_cfg(args)
+    ckpt_dir = Path(args.checkpoint_dir)
+
+    print("=" * 72)
+    print(f"WORKFLOW 1: Supervised End-to-End Small 2D CNN ({args.cv_folds}-Fold Session CV)")
+    print("=" * 72)
+    sup_res = run_supervised_workflow(
+        labeled_rx1_dir=labeled_rx1,
+        labeled_rx2_dir=labeled_rx2,
+        checkpoint_path=ckpt_dir / "supervised_cnn.pt",
+        fetch_cfg=fcfg,
+        train_cfg=SupervisedConfig(
+            epochs=args.epochs,
+            cv_folds=args.cv_folds,
+            seed=args.seed,
+        ),
+    )
+
+    print("\n" + "=" * 72)
+    print(f"WORKFLOW 2: Self-Supervised SimCLR + Classic Classifier ({args.cv_folds}-Fold Session CV)")
+    print("=" * 72)
+    ssl_res = run_ssl_workflow(
+        labeled_rx1_dir=labeled_rx1,
+        labeled_rx2_dir=labeled_rx2,
+        raw_rx1_dir=raw_rx1,
+        raw_rx2_dir=raw_rx2,
+        checkpoint_path=ckpt_dir / "ssl_classic.pt",
+        fetch_cfg=fcfg,
+        ssl_cfg=SSLConfig(
+            ssl_epochs=args.ssl_epochs,
+            classifier_type=args.classifier,
+            cv_folds=args.cv_folds,
+            raw_only_pretrain=args.ssl_raw_only,
+            seed=args.seed,
+        ),
+    )
+
+    print("\n" + "=" * 72)
+    print(f"SUMMARY COMPARISON ({args.cv_folds}-Fold Session-Grouped Stratified CV)")
+    print("=" * 72)
+    print(
+        f"  1. Supervised Small CNN               : "
+        f"win_acc = {sup_res['val_acc']:.2%} +/- {sup_res['val_std']:.2%} | "
+        f"session_acc = {sup_res['session_acc']:.2%}"
+    )
+    print(
+        f"  2. Self-Supervised + Classic ({ssl_res['selected_classifier']:<6}) : "
+        f"win_acc = {ssl_res['val_acc']:.2%} +/- {ssl_res['val_std']:.2%} | "
+        f"session_acc = {ssl_res['session_acc']:.2%}"
+    )
+
+
+def cmd_predict(args: argparse.Namespace) -> None:
+    ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
+    wf = ckpt.get("workflow", "supervised")
+    if wf == "supervised":
+        result = predict_with_supervised_checkpoint(args.checkpoint, args.rx1_csv, args.rx2_csv)
+    elif wf == "ssl_classic":
+        result = predict_with_ssl_checkpoint(args.checkpoint, args.rx1_csv, args.rx2_csv)
+    else:
+        raise ValueError(f"Unknown checkpoint workflow type: {wf}")
+
+    print(f"Prediction ({wf}):")
+    print(json.dumps(result, indent=2))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    default_data = MODEL_DIR / "data"
+    default_ckpts = MODEL_DIR / "checkpoints"
+    default_shd = MODEL_DIR / "SHD-HAR-Dataset-main"
+
+    parser = argparse.ArgumentParser(
+        description="2-RX ESP32 Wi-Fi CSI Fetcher & Dual-Workflow Trainer (Supervised CNN + SSL/Classic)"
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    # 0. prepare-shd
+    p_shd = sub.add_parser(
+        "prepare-shd",
+        help="Adapt real measured SHD-HAR RAW CSVs (front=RX1, side=RX2) into Model/data",
+    )
+    p_shd.add_argument("--shd-root", type=Path, default=default_shd)
+    p_shd.add_argument("--data-dir", type=Path, default=default_data)
+    p_shd.add_argument(
+        "--classes",
+        nargs="+",
+        default=None,
+        help="Optional subset of SHD-HAR activities (default: all 10 activities)",
+    )
+    p_shd.add_argument(
+        "--labeled-per-class",
+        type=int,
+        default=15,
+        help="Number of paired sessions per class for data/labeled/ (<=0 uses all remaining)",
+    )
+    p_shd.add_argument(
+        "--raw-per-class",
+        type=int,
+        default=15,
+        help="Number of disjoint paired sessions per class for unlabeled data/raw/ SSL pool",
+    )
+    p_shd.add_argument("--min-duration-sec", type=float, default=1.5)
+    p_shd.add_argument(
+        "--mode",
+        choices=["convert", "link"],
+        default="convert",
+        help="'convert' writes canonical 26-col ESP32-CSI-Tool CSVs; 'link' hardlinks 25-col RAW CSVs (0 extra disk)",
+    )
+    p_shd.add_argument("--seed", type=int, default=42)
+    p_shd.set_defaults(func=cmd_prepare_shd)
+
+    # 1. generate-demo
+    p_demo = sub.add_parser("generate-demo", help="Generate synthetic 1TX-2RX ESP32-CSI-Tool CSVs")
+    p_demo.add_argument("--data-dir", type=Path, default=default_data)
+    p_demo.add_argument("--sessions-per-class", type=int, default=5)
+    p_demo.add_argument("--raw-sessions", type=int, default=8)
+    p_demo.add_argument("--duration-sec", type=float, default=6.0)
+    p_demo.set_defaults(func=cmd_generate_demo)
+
+    # 2. inspect
+    p_insp = sub.add_parser("inspect", help="Fetch & inspect paired RX1/RX2 CSV files")
+    p_insp.add_argument("--rx1-dir", type=Path, default=default_data / "labeled" / "rx1")
+    p_insp.add_argument("--rx2-dir", type=Path, default=default_data / "labeled" / "rx2")
+    _add_fetch_args(p_insp)
+    p_insp.set_defaults(func=cmd_inspect)
+
+    # 3. supervised
+    p_sup = sub.add_parser("supervised", help="Workflow 1: Train Supervised Small CNN (Session-Grouped CV)")
+    p_sup.add_argument("--rx1-dir", type=Path, default=default_data / "labeled" / "rx1")
+    p_sup.add_argument("--rx2-dir", type=Path, default=default_data / "labeled" / "rx2")
+    p_sup.add_argument("--checkpoint", type=Path, default=default_ckpts / "supervised_cnn.pt")
+    p_sup.add_argument("--epochs", type=int, default=25)
+    p_sup.add_argument("--batch-size", type=int, default=32)
+    p_sup.add_argument("--lr", type=float, default=1e-3)
+    p_sup.add_argument("--embed-dim", type=int, default=128)
+    p_sup.add_argument(
+        "--cv-folds",
+        type=int,
+        default=5,
+        help="Session-grouped stratified K-fold CV splits (set 1 for single session-grouped holdout)",
+    )
+    p_sup.add_argument("--seed", type=int, default=42)
+    _add_fetch_args(p_sup)
+    p_sup.set_defaults(func=cmd_supervised)
+
+    # 4. ssl
+    p_ssl = sub.add_parser("ssl", help="Workflow 2: Pretrain SSL on raw CSI + fit Classic Classifier (Session-Grouped CV)")
+    p_ssl.add_argument("--rx1-dir", type=Path, default=default_data / "labeled" / "rx1")
+    p_ssl.add_argument("--rx2-dir", type=Path, default=default_data / "labeled" / "rx2")
+    p_ssl.add_argument("--raw-rx1-dir", type=Path, default=default_data / "raw" / "rx1")
+    p_ssl.add_argument("--raw-rx2-dir", type=Path, default=default_data / "raw" / "rx2")
+    p_ssl.add_argument("--checkpoint", type=Path, default=default_ckpts / "ssl_classic.pt")
+    p_ssl.add_argument("--ssl-epochs", type=int, default=25)
+    p_ssl.add_argument("--batch-size", type=int, default=32)
+    p_ssl.add_argument("--lr", type=float, default=1.5e-3)
+    p_ssl.add_argument("--embed-dim", type=int, default=128)
+    p_ssl.add_argument(
+        "--classifier",
+        type=str,
+        default="auto",
+        choices=["auto", "knn", "logreg", "ridge", "gnb"],
+        help="Downstream classic classifier head ('auto' benchmarks all & picks best CV mean)",
+    )
+    p_ssl.add_argument(
+        "--cv-folds",
+        type=int,
+        default=5,
+        help="Session-grouped stratified K-fold CV splits (set 1 for single session-grouped holdout)",
+    )
+    p_ssl.add_argument(
+        "--ssl-raw-only",
+        action="store_true",
+        help="Pretrain SSL once exclusively on raw/ sessions (disjoint from labeled/) for fast CV",
+    )
+    p_ssl.add_argument("--seed", type=int, default=42)
+    _add_fetch_args(p_ssl)
+    p_ssl.set_defaults(func=cmd_ssl)
+
+    # 5. both
+    p_both = sub.add_parser("both", help="Run both Supervised & SSL+Classic workflows with Session-Grouped CV")
+    p_both.add_argument("--data-dir", type=Path, default=default_data)
+    p_both.add_argument("--checkpoint-dir", type=Path, default=default_ckpts)
+    p_both.add_argument("--epochs", type=int, default=25)
+    p_both.add_argument("--ssl-epochs", type=int, default=25)
+    p_both.add_argument(
+        "--classifier",
+        type=str,
+        default="auto",
+        choices=["auto", "knn", "logreg", "ridge", "gnb"],
+    )
+    p_both.add_argument(
+        "--cv-folds",
+        type=int,
+        default=5,
+        help="Session-grouped stratified K-fold CV splits (set 1 for single session-grouped holdout)",
+    )
+    p_both.add_argument(
+        "--ssl-raw-only",
+        action="store_true",
+        help="Pretrain SSL once exclusively on raw/ sessions (disjoint from labeled/) for fast CV",
+    )
+    p_both.add_argument("--seed", type=int, default=42)
+    _add_fetch_args(p_both)
+    p_both.set_defaults(func=cmd_both)
+
+    # 6. predict
+    p_pred = sub.add_parser("predict", help="Run inference on an RX1/RX2 CSV pair using a checkpoint")
+    p_pred.add_argument("--checkpoint", type=Path, required=True)
+    p_pred.add_argument("--rx1-csv", type=Path, required=True)
+    p_pred.add_argument("--rx2-csv", type=Path, required=True)
+    p_pred.set_defaults(func=cmd_predict)
+
+    return parser
+
+
+def main() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
+    if not torch.cuda.is_available():
+        import os
+
+        torch.set_num_threads(min(4, max(1, os.cpu_count() or 4)))
+    parser = build_parser()
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
