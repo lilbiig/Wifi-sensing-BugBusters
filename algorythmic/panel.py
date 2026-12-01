@@ -13,10 +13,21 @@ Scenariusze (bloki):
 
 API (JSON): GET /api/stan · POST /api/karta · POST /api/dym?stan=1|0 · POST /api/strefa?stan=1|0|auto
             POST /api/potwierdz?blok=<blok|wszystkie> · POST /api/bez_karty?stan=1|0
-Mapa stref (kamera K6): GET /api/zdarzenia · GET /zdarzenia/<nazwa>/<strefy.json|kamera.webm>
-            POST /api/nagrywanie/start?calib=10 · POST /api/nagrywanie/stop?nazwa=..  (treść = wideo webm)
+Pokazy z nagrań (pokaz.py), dwa niezależne „cele”, każdy: CSV/folder + opcjonalne wideo, w pętli:
+    mapa  kamera K7 (sala konferencyjna): wideo + mapa stref (heatmapa) + flagi silnika z tego samego nagrania;
+          reszta panelu bez zmian
+    sala  pozostałe pomieszczenia: bloki K1–K5, alarmy i dziennik z nagrania zamiast danych na żywo z ESP
+Pętla obejmuje część wspólną CSV i wideo (wideo startuje w sekundzie `wideo_start` nagrania CSI).
+Pliki podane w komendzie startu (--mapa-csv / --sala-csv …) blokują ładowanie plików w przeglądarce.
+            GET /api/pokaz/podpowiedzi · POST /api/pokaz?cel=mapa|sala&csi=..&wideo=..&start=..&calib=..
+            POST /api/pokaz/stop?cel=.. · POST /api/pokaz/pauza?cel=..&stan=1|0 · POST /api/pokaz/skok?cel=..&t=..
+            POST /api/pokaz/sync?cel=..&start=..  · GET /pokaz/<cel>/dane.json · GET /pokaz/<cel>/wideo
+
+Samodzielnie (bez ESP):  .venv/bin/python panel.py --mapa-csv ../esp_workshop/data/pokaz --mapa-wideo ../esp_workshop/IMG_3163_h264.mp4 --mapa-start 1.9
 """
+import argparse
 import json
+import mimetypes
 import os
 import time
 import re
@@ -26,6 +37,7 @@ import webbrowser
 from collections import deque
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import rt_engine as E
 
@@ -49,6 +61,7 @@ ROOMS = {"wejscie_karta": "Hol wejściowy", "zadymienie": "Magazyn", "strefa_zam
          "mapa_stref": "Sala konferencyjna"}
 LEVEL = {"wzmozony_ruch": "OSTRZEŻENIE", "anomalie": "OSTRZEŻENIE"}     # pozostałe: ALARM
 ACTIVE = ("ALARM", "OSTRZEŻENIE")
+CELE = ("mapa", "sala")                 # pokaz dla kamery K7 (mapa stref) i dla pozostałych pomieszczeń
 
 
 def in_hours(ts, ranges):
@@ -64,7 +77,8 @@ def in_hours(ts, ranges):
 
 
 class Panel:
-    def __init__(self, port=8000, host="127.0.0.1", card_window=15.0, hold_s=20.0, closed_hours=None, open_browser=True):
+    def __init__(self, port=8000, host="127.0.0.1", card_window=15.0, hold_s=20.0, closed_hours=None, open_browser=True,
+                 shows=None):
         self.lock = threading.Lock()
         self.card_window, self.hold_s = card_window, hold_s
         self.closed_hours = closed_hours or []
@@ -77,85 +91,152 @@ class Panel:
         self.active_anoms = set()
         self.rates, self.prev_counts = {}, {}
         self.view = {"mode": "czekam na dane"}
-        self.rec = None                     # nagrywane zdarzenie: {nazwa, t_start, t_wall, calib_s, rows}
-        self.last_pkt = None
-        self.building = {}                  # nazwa -> "przeliczam" / "błąd: ..."
-        threading.Thread(target=self._prepare_demo, daemon=True).start()
+        self.shows = {c: None for c in CELE}             # pokazy z nagrań (pokaz.py)
+        self.show_state = {c: {"stan": "", "blad": None, "nr": 0} for c in CELE}
+        self.show_req = {c: None for c in CELE}
+        self.cli_locked = bool(shows)                    # pliki z komendy startu -> bez ładowania w przeglądarce
+        for cel, sp in (shows or {}).items():
+            self.load_show(cel, sp["csi"], sp.get("wideo"), sp.get("calib"), sp.get("start", 0.0), sp.get("pusta"))
+        threading.Thread(target=self._show_player, daemon=True).start()
         self.address = f"http://{host}:{port}"
         self.server = ThreadingHTTPServer((host, int(port)), self._handler())
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         if open_browser:
             threading.Timer(0.5, lambda: webbrowser.open(self.address)).start()
 
-    # -------------------------------------------------------------- mapa stref: zdarzenia
-    def _prepare_demo(self):
-        import zones
-        name = f"demo_{zones.DEMO_SESSION}"
-        if os.path.exists(os.path.join(zones.EVENTS, name, "strefy.json")):
-            return
-        self.building[name] = "przygotowuję model i demo (ok. 1 min)"
-        try:
-            zones.build_demo()
-            self.building.pop(name, None)
-        except BaseException as e:            # brak danych / modelu – panel działa dalej
-            self.building[name] = f"błąd: {e}"
-
+    # -------------------------------------------------------------- pokazy z nagrań
     def packet(self, p):
-        """Pakiet z silnika -> zapis do nagrywanego zdarzenia (format linii zgodny z esp_workshop)."""
-        self.last_pkt = p.t
-        r = self.rec
-        if r is not None:
-            r["rows"].append((p.t, p.rx, f"CSI_DATA,{p.role},{p.mac},{p.rssi},[{' '.join(map(str, p.raw.tolist()))} ]"))
+        """Pakiet z silnika na żywo – panel sam pakietów nie potrzebuje (zostawione dla zgodności z run())."""
 
-    def _start_recording(self, calib_s):
-        name = datetime.now().strftime("zdarzenie_%Y%m%d_%H%M%S")
-        # początek = czas strumienia (przy odtwarzaniu pliku to czas z nagrania, na żywo ≈ zegar komputera)
-        t0 = self.last_pkt if self.last_pkt is not None else time.time()
-        self.rec = {"nazwa": name, "t_start": t0, "t_wall": time.time(), "calib_s": calib_s, "rows": []}
-        self._log(None, "kontrolna", f"nagrywanie zdarzenia {name} (pierwsze {calib_s:.0f} s: pusta sala)", "info")
-        return name
-
-    def _stop_recording(self, name, video):
-        import zones
-        r, self.rec = self.rec, None
-        if not r or r["nazwa"] != name:
-            return False
-        d = os.path.join(zones.EVENTS, name)
-        os.makedirs(d, exist_ok=True)
+    def load_show(self, cel, csi, video=None, calib=None, vstart=0.0, pusta=None):
+        """Przelicza pokaz w tle (ten sam proces Pythona) i uruchamia go w pętli dla celu 'mapa' albo 'sala'."""
+        import pokaz
+        if cel not in CELE:
+            raise ValueError(f"nieznany cel pokazu: {cel}")
+        vpath, vdur = None, None
         if video:
-            with open(os.path.join(d, "kamera.webm"), "wb") as fh:
-                fh.write(video)
-        with open(os.path.join(d, "csi.csv"), "w") as fh:
-            fh.write("pc_time,rx,line\n")
-            for t, rx, line in r["rows"]:
-                fh.write(f'{t:.6f},{rx},"{line}"\n')
-        meta = {"nazwa": name, "t_start": r["t_start"], "calib_s": r["calib_s"], "pakiety": len(r["rows"]),
-                "czas_s": round(time.time() - r["t_wall"], 1), "opis": "nagranie z panelu"}
-        with open(os.path.join(d, "meta.json"), "w") as fh:
-            json.dump(meta, fh, ensure_ascii=False, indent=1)
-        self.building[name] = "przeliczam mapę stref"
-        self._log(None, "kontrolna", f"zapisano zdarzenie {name}: {len(r['rows'])} pakietów CSI, wideo {len(video) // 1024} kB", "info")
+            vpath = pokaz.resolve(video)
+            if not vpath or not os.path.isfile(vpath):
+                raise ValueError(f"nie ma takiego pliku wideo: {video}")
+            if not vpath.lower().endswith(pokaz.VIDEO_EXT):
+                raise ValueError("nieobsługiwany plik wideo (mp4, webm, mov, m4v, ogv, mkv)")
+            vdur = pokaz.video_duration(vpath)
+        if not pokaz.resolve(csi):
+            raise ValueError(f"nie ma takiego pliku ani folderu: {csi}")
+        req = object()
+        self.show_req[cel] = req
+        st = self.show_state[cel]
+        st.update(stan=f"przeliczam {csi} (flagi + mapa stref)…", blad=None)
 
         def work():
             try:
-                zones.build_event(d)
-                self.building.pop(name, None)
-            except BaseException as e:
-                self.building[name] = f"błąd: {e}"
-                meta["blad"] = str(e)
-                with open(os.path.join(d, "meta.json"), "w") as fh:
-                    json.dump(meta, fh, ensure_ascii=False, indent=1)
+                doc = pokaz.build(csi, calib, log=lambda m: st.update(stan=m.lstrip("#! ")), pusta=pusta)
+            except BaseException as e:            # noqa: BLE001 – błąd pokazu nie może zatrzymać panelu
+                if self.show_req[cel] is req:
+                    st.update(stan=f"błąd: {e}", blad=str(e))
+                return
+            if self.show_req[cel] is not req:     # w międzyczasie wczytano coś innego
+                return
+            sil = [{"t": o["t"], "flagi": {k: bool(o["flags"].get(k)) for k in FLAG_NAMES},
+                    "cechy": {"ruch": o["features"].get("active_fraction"), "energia": o["features"].get("energy_ratio_6s"),
+                              "zmiana_kanalu": o["features"].get("dev_ratio")}} for o in doc["silnik"]]
+            dane = json.dumps({"strefy": doc.get("strefy"), "strefy_blad": doc.get("strefy_blad"), "silnik": sil,
+                               "progi": self._progi()}, ensure_ascii=False, separators=(",", ":")).encode()
+            sh = {"cel": cel, "doc": doc, "video": vpath, "vdur": vdur, "dane": dane,
+                  "start": time.time(), "paused_at": None, "last": None, "loop": 0}
+            self._set_range(sh, float(vstart or 0))
+            with self.lock:
+                self.shows[cel] = sh
+                st.update(stan="odtwarzanie", nr=st["nr"] + 1, blad=None)
+                if cel == "sala":
+                    self._reset_blocks()
+                self._log(time.time(), "mapa_stref", f"pokaz {'mapy stref' if cel == 'mapa' else 'sali'}: {doc['nazwa']} "
+                          f"({sh['do'] - sh['od']:.0f} s w pętli)" + (f", wideo {os.path.basename(vpath)}" if vpath else ""), "info")
         threading.Thread(target=work, daemon=True).start()
-        return True
 
-    def events(self):
-        import zones
-        ev = zones.list_events() if os.path.isdir(zones.EVENTS) else []
-        names = {e["nazwa"] for e in ev}
-        ev += [{"nazwa": n, "gotowe": False, "wideo": False, "opis": ""} for n in self.building if n not in names]
-        for e in ev:
-            e["stan"] = self.building.get(e["nazwa"], "gotowe" if e["gotowe"] else e.get("blad") or "brak mapy")
-        return ev
+    @staticmethod
+    def _set_range(sh, vstart):
+        """Zakres pętli [od, do] w czasie CSI: część wspólna nagrania CSI i wideo."""
+        dur = sh["doc"]["czas_s"]
+        od, do = 0.0, dur
+        if sh["video"] and sh["vdur"]:
+            od, do = max(0.0, vstart), min(dur, vstart + sh["vdur"])
+            if do - od < 2:                       # wideo prawie się nie pokrywa z CSI – całe CSI
+                od, do = 0.0, dur
+        sh.update(vstart=vstart, od=od, do=do, last=None)
+
+    @staticmethod
+    def _progi():
+        return {"ruch": E.T_MOVING_ACTIVE, "obecnosc_ruch": E.T_PRESENCE_ACTIVE, "wiele_osob": E.T_MULTI_ENERGY,
+                "wzmozony": E.T_WZM_ENERGY, "zmiana_kanalu": E.T_PRESENCE_DEV}
+
+    def stop_show(self, cel):
+        with self.lock:
+            self.show_req[cel] = None
+            if self.shows.get(cel):
+                self.shows[cel] = None
+                if cel == "sala":
+                    self._reset_blocks()
+                    self.view = {"mode": "czekam na dane"}
+                self._log(time.time(), "mapa_stref", f"koniec pokazu {'mapy stref' if cel == 'mapa' else 'sali'}", "info")
+            self.show_state[cel].update(stan="", blad=None)
+
+    def _reset_blocks(self):
+        for k in self.blocks:
+            self.blocks[k].update(status="czuwanie", detail="", alarm_since=None, until=None, latched=False, wyciszony=False)
+        self.prev, self.active_anoms, self.rates = {}, set(), {}
+        self.cards.clear()
+
+    def show_pos(self, sh, now=None):
+        """Pozycja w czasie CSI (od..do) i numer obiegu pętli."""
+        span = max(sh["do"] - sh["od"], 1.0)
+        el = (sh["paused_at"] if sh["paused_at"] is not None else (now or time.time())) - sh["start"]
+        return sh["od"] + el % span, int(el // span)
+
+    def seek_show(self, cel, t=None, pause=None, vstart=None):
+        with self.lock:
+            sh = self.shows.get(cel)
+            if not sh:
+                return
+            now = time.time()
+            pos, _ = self.show_pos(sh, now)
+            if vstart is not None:
+                self._set_range(sh, float(vstart))
+                self._log(now, "mapa_stref", f"synchronizacja wideo ({cel}): start wideo = {float(vstart):.2f} s CSI "
+                          f"(do komendy: --{cel}-start {float(vstart):.2f})", "info")
+            if t is not None:
+                pos = float(t)
+                sh["last"] = None
+            pos = min(max(pos, sh["od"]), sh["do"] - 0.01) - sh["od"]
+            if pause is True and sh["paused_at"] is None:
+                sh["start"], sh["paused_at"] = now - pos, now
+            elif pause is False or (pause is None and sh["paused_at"] is None):
+                sh["start"], sh["paused_at"] = now - pos, None
+            else:
+                sh["start"] = sh["paused_at"] - pos
+
+    def _show_player(self):
+        """Co 0,1 s: wyniki silnika z nagrania sali, których czas minął w pętli -> ta sama logika bloków co na żywo.
+        Pokaz mapy (K7) nie rusza bloków – jego flagi i mapa są liczone w przeglądarce z /pokaz/mapa/dane.json."""
+        while True:
+            time.sleep(0.1)
+            sh = self.shows.get("sala")
+            if not sh or sh["paused_at"] is not None:
+                continue
+            outs = [o for o in sh["doc"]["silnik"] if sh["od"] <= o["t"] < sh["do"]]
+            pos, loop = self.show_pos(sh)
+            last = sh["last"]
+            if last is None:                       # start / skok: od razu bieżący stan, bez nadrabiania
+                due = [o for o in outs if o["t"] <= pos][-1:]
+            elif loop != sh["loop"]:               # zawinięcie pętli
+                due = [o for o in outs if o["t"] > last] + [o for o in outs if o["t"] <= pos]
+            else:
+                due = [o for o in outs if last < o["t"] <= pos]
+            sh["last"], sh["loop"] = pos, loop
+            for o in due:
+                if self.shows.get("sala") is not sh:
+                    break
+                self.update(dict(o, t=time.time()), None, _from_show=True)
 
     def describe(self):
         return f"panel alarmowy: {self.address}"
@@ -180,6 +261,43 @@ class Panel:
             def _json(self, obj, code=200):
                 self._send(code, json.dumps(obj, ensure_ascii=False, default=str).encode(), "application/json; charset=utf-8")
 
+            def _file(self, path):
+                """Plik wideo z obsługą Range (przewijanie w przeglądarce)."""
+                size = os.path.getsize(path)
+                ctype = mimetypes.guess_type(path)[0] or "video/mp4"
+                a, b, code = 0, size - 1, 200
+                m = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", "").strip())
+                if m and (m.group(1) or m.group(2)):
+                    if m.group(1):
+                        a, b = int(m.group(1)), min(int(m.group(2) or size - 1), size - 1)
+                    else:
+                        a = max(0, size - int(m.group(2)))
+                    code = 206
+                    if a > b:
+                        self.send_response(416)
+                        self.send_header("Content-Range", f"bytes */{size}")
+                        self.end_headers()
+                        return
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(b - a + 1))
+                if code == 206:
+                    self.send_header("Content-Range", f"bytes {a}-{b}/{size}")
+                self.end_headers()
+                try:
+                    with open(path, "rb") as fh:
+                        fh.seek(a)
+                        left = b - a + 1
+                        while left > 0:
+                            chunk = fh.read(min(1 << 20, left))
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                            left -= len(chunk)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
             def do_GET(self):
                 u = urllib.parse.urlparse(self.path)
                 if u.path in ("/", "/index.html"):
@@ -187,28 +305,45 @@ class Panel:
                         return self._send(200, fh.read(), "text/html; charset=utf-8")
                 if u.path == "/api/stan":
                     return self._json(panel.snapshot())
-                if u.path == "/api/zdarzenia":
-                    return self._json(panel.events())
-                if u.path.startswith("/zdarzenia/"):
-                    import zones
-                    parts = u.path.split("/")
-                    if len(parts) == 4 and parts[3] in ("strefy.json", "kamera.webm") and re.fullmatch(r"[\w.-]+", parts[2]):
-                        f = os.path.join(zones.EVENTS, parts[2], parts[3])
-                        if os.path.exists(f):
-                            with open(f, "rb") as fh:
-                                return self._send(200, fh.read(), "application/json" if f.endswith(".json") else "video/webm")
+                if u.path == "/api/pokaz/podpowiedzi":
+                    import pokaz
+                    return self._json(pokaz.suggestions())
+                m = re.fullmatch(r"/pokaz/(mapa|sala)/(dane\.json|wideo)", u.path)
+                sh = panel.shows.get(m.group(1)) if m else None
+                if sh and m.group(2) == "dane.json":
+                    return self._send(200, sh["dane"], "application/json")
+                if sh and m.group(2) == "wideo" and sh["video"]:
+                    return self._file(sh["video"])
                 return self._json({"blad": "nie ma takiej strony"}, 404)
 
             def do_POST(self):
                 u = urllib.parse.urlparse(self.path)
                 q = {k: v[-1] for k, v in urllib.parse.parse_qs(u.query).items()}
                 on = q.get("stan", "1") not in ("0", "false", "off")
-                if u.path == "/api/nagrywanie/start":
-                    return self._json({"ok": True, "nazwa": panel._start_recording(float(q.get("calib", 10)))})
-                if u.path == "/api/nagrywanie/stop":
-                    n = int(self.headers.get("Content-Length") or 0)
-                    video = self.rfile.read(n) if n else b""
-                    return self._json({"ok": panel._stop_recording(q.get("nazwa", ""), video)})
+                cel = q.get("cel", "mapa")
+                if u.path.startswith("/api/pokaz") and cel not in CELE:
+                    return self._json({"ok": False, "blad": "cel: mapa albo sala"}, 400)
+                if u.path in ("/api/pokaz", "/api/pokaz/stop") and panel.cli_locked:
+                    return self._json({"ok": False, "blad": "pliki pokazu ustawione w komendzie startu"}, 403)
+                if u.path == "/api/pokaz":
+                    try:
+                        panel.load_show(cel, q.get("csi", ""), q.get("wideo") or None, q.get("calib") or None,
+                                        float(q.get("start") or 0))
+                    except (ValueError, OSError) as e:
+                        return self._json({"ok": False, "blad": str(e)}, 400)
+                    return self._json({"ok": True})
+                if u.path == "/api/pokaz/stop":
+                    panel.stop_show(cel)
+                    return self._json({"ok": True})
+                if u.path == "/api/pokaz/pauza":
+                    panel.seek_show(cel, pause=on)
+                    return self._json({"ok": True})
+                if u.path == "/api/pokaz/skok":
+                    panel.seek_show(cel, t=float(q.get("t") or 0))
+                    return self._json({"ok": True})
+                if u.path == "/api/pokaz/sync":
+                    panel.seek_show(cel, vstart=float(q.get("start") or 0))
+                    return self._json({"ok": True})
                 with panel.lock:
                     if u.path == "/api/karta":
                         panel.pending_cards.append(q.get("id", ""))
@@ -265,25 +400,30 @@ class Panel:
     def zone_closed(self, t):
         return self.zone_manual if self.zone_manual is not None else (bool(self.closed_hours) and in_hours(t, self.closed_hours))
 
-    def update(self, out, eng):
-        """Decyzja silnika -> stan bloków. Zwraca listę nowych zgłoszeń (blok, tekst, ALARM|OSTRZEŻENIE)."""
+    def update(self, out, eng, _from_show=False):
+        """Decyzja silnika -> stan bloków. Zwraca listę nowych zgłoszeń (blok, tekst, ALARM|OSTRZEŻENIE).
+        Podczas pokazu z nagrania decyzje silnika na żywo są pomijane."""
+        if self.shows.get("sala") is not None and not _from_show:
+            return []
         with self.lock:
             self.new = []
             t, F, f = out["t"], out.get("flags", {}), out.get("features") or {}
-            for l in eng.links.values():
-                self.rates[l.name] = l.n_total - self.prev_counts.get(l.name, l.n_total)
-                self.prev_counts[l.name] = l.n_total
+            if "lacza" in out:
+                self.rates = dict(out["lacza"])
+            else:
+                for l in eng.links.values():
+                    self.rates[l.name] = l.n_total - self.prev_counts.get(l.name, l.n_total)
+                    self.prev_counts[l.name] = l.n_total
             mode = out.get("mode") or ""
             calib = None
             m = re.search(r"zostało ([\d.]+) s", mode)
-            if m and eng.calib_s:
+            if m and eng is not None and eng.calib_s:
                 calib = {"zostalo": float(m.group(1)), "razem": eng.calib_s}
             self.view = {"t": t, "czas": datetime.fromtimestamp(t).strftime("%H:%M:%S"), "mode": mode.split(",")[0],
                          "kalibracja": calib, "flagi": {k: bool(F.get(k)) for k in FLAG_NAMES},
                          "cechy": {"ruch": f.get("active_fraction"), "energia": f.get("energy_ratio_6s"),
                                    "zmiana_kanalu": f.get("dev_ratio")},
-                         "progi": {"ruch": E.T_MOVING_ACTIVE, "obecnosc_ruch": E.T_PRESENCE_ACTIVE,
-                                   "wiele_osob": E.T_MULTI_ENERGY, "wzmozony": E.T_WZM_ENERGY, "zmiana_kanalu": E.T_PRESENCE_DEV},
+                         "progi": self._progi(),
                          "lacza": dict(self.rates), "anomalie": list(out.get("anomalies", []))}
             while self.pending_cards:
                 ident = self.pending_cards.popleft()
@@ -354,9 +494,72 @@ class Panel:
                     "wejscia": {"dym": self.smoke, "strefa": "auto" if self.zone_manual is None else bool(self.zone_manual),
                                 "strefa_zamknieta": bool(t and self.zone_closed(t)), "bez_karty": self.no_card_alarm,
                                 "godziny": self.closed_hours},
-                    "nagrywanie": ({"nazwa": self.rec["nazwa"], "sekund": round(time.time() - self.rec["t_wall"], 1),
-                                    "pakiety": len(self.rec["rows"]), "calib_s": self.rec["calib_s"]} if self.rec else None),
+                    "pokaz": self._show_view(),
                     "dziennik": list(self.log)}
+
+    def _show_view(self):
+        out = {"cli": self.cli_locked}
+        for cel in CELE:
+            st, sh = self.show_state[cel], self.shows.get(cel)
+            v = {"stan": st.get("stan", ""), "blad": st.get("blad"), "nr": st["nr"], "aktywny": bool(sh)}
+            if sh:
+                d = sh["doc"]
+                pos, loop = self.show_pos(sh)
+                lab = next((x["nazwa"] for x in d["timeline"] if x["od"] <= pos <= x["do"]), "")
+                v.update(nazwa=d["nazwa"], pos=round(pos, 3), od=sh["od"], do=sh["do"], petla=loop + 1,
+                         pauza=sh["paused_at"] is not None, wideo=os.path.basename(sh["video"]) if sh["video"] else None,
+                         wideo_sciezka=sh["video"], wideo_start=sh["vstart"], strefy=bool(d.get("strefy")),
+                         strefy_blad=d.get("strefy_blad"), etykieta=lab, pusta_sala=d.get("pusta_sala"))
+            out[cel] = v
+        return out
 
     def close(self):
         self.server.shutdown()
+
+
+def add_show_args(ap):
+    """Opcje pokazów z nagrań – wspólne dla panel.py, scan.py i realtime.py."""
+    g = ap.add_argument_group("pokazy z nagrań (pliki z komendy = bez ładowania plików w przeglądarce)")
+    for cel, opis in (("mapa", "kamera K7: mapa stref + flagi"), ("sala", "pozostałe pomieszczenia zamiast ESP na żywo")):
+        g.add_argument(f"--{cel}-csv", metavar="CSV|FOLDER", help=f"{opis}: nagranie CSI")
+        g.add_argument(f"--{cel}-wideo", metavar="PLIK", help=f"{cel}: wideo do nagrania")
+        g.add_argument(f"--{cel}-start", type=float, default=0.0, metavar="S",
+                       help=f"{cel}: w której sekundzie nagrania CSI zaczyna się wideo (może być ujemna)")
+        g.add_argument(f"--{cel}-pusta", metavar="CSV|FOLDER", help=f"{cel}: nagranie pustej sali (domyślnie wykrywane)")
+
+
+def shows_from_args(a):
+    out = {}
+    for cel in CELE:
+        csi = getattr(a, f"{cel}_csv", None)
+        if csi:
+            out[cel] = {"csi": csi, "wideo": getattr(a, f"{cel}_wideo"), "start": getattr(a, f"{cel}_start"),
+                        "pusta": getattr(a, f"{cel}_pusta")}
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Panel alarmowy bez ESP – pokazy z nagrań CSV (+ wideo) w pętli.")
+    ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--host", default="127.0.0.1")
+    add_show_args(ap)
+    ap.add_argument("--godziny-zamkniecia", default="", metavar="22:00-06:00,...")
+    ap.add_argument("--bez-przegladarki", action="store_true")
+    a = ap.parse_args()
+    p = Panel(a.port, a.host, closed_hours=[h for h in a.godziny_zamkniecia.split(",") if h],
+              open_browser=not a.bez_przegladarki, shows=shows_from_args(a))
+    print(p.describe(), flush=True)
+    last = None
+    try:
+        while True:
+            time.sleep(1)
+            st = " | ".join(f"{c}: {p.show_state[c]['stan']}" for c in CELE if p.show_state[c]["stan"])
+            if st != last:
+                print(st, flush=True)
+                last = st
+    except KeyboardInterrupt:
+        p.close()
+
+
+if __name__ == "__main__":
+    main()

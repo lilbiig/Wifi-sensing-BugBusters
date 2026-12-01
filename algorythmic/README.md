@@ -7,7 +7,7 @@ bez uczenia maszynowego.
 ## Instalacja
 
 ```bash
-./setup_venv.sh            # .venv z numpy, scipy, pyserial, scikit-learn (model stref dla mapy K6)
+./setup_venv.sh            # .venv z numpy, scipy, pyserial, scikit-learn (model stref dla mapy K7)
 ```
 
 ## Test na żywo
@@ -57,7 +57,7 @@ pomieszczenia na schemacie:
 | K4 Open space | wzmożony ruch | ostrzeżenie | flaga „wzmożony ruch” | 5 s po ustaniu warunku |
 | K5 Laboratorium | anomalie | ostrzeżenie | każda nowa anomalia | po 20 s albo po potwierdzeniu |
 | K6 Korytarz | kamera kontrolna | – | nic (obraz porównawczy) | – |
-| K7 Sala konferencyjna | mapa stref z esp_workshop | – | kamera + heatmapa z nagranych zdarzeń (niżej) | – |
+| K7 Sala konferencyjna | mapa stref z esp_workshop | – | wideo + heatmapa + flagi z nagrania w pętli (niżej) | – |
 
 **Alarm:** czerwona pulsująca ramka, mały znak ⚠ w nagłówku bloku, plakietka z godziną i sygnał dźwiękowy.
 **Ostrzeżenie:** tylko żółta ramka i plakietka, bez dźwięku. Potwierdzony alarm warunkowy milknie, dopóki
@@ -71,31 +71,42 @@ Z boku są też: flagi CSI, paski ruchu, energii i zmiany kanału z progami, pos
 prezentacji („Odbij kartę”, „Dym”, „Strefa” wg godzin / zamknięta / otwarta, „Wejście bez karty”,
 „Potwierdź wszystkie”) i dziennik. Panel nie potrzebuje internetu.
 
-### Mapa stref z esp_workshop (kamera K7, sala konferencyjna)
+### Mapa stref z esp_workshop (kamera K7, sala konferencyjna) i pokazy z nagrań
 
-Po najechaniu na kafel K7 albo na salę konferencyjną na schemacie pojawia się przycisk **„Mapa stref ▶”**.
-Od razu otwiera okienko z nagranym obrazem kamery i heatmapą. Zwykłe kliknięcie kafla otwiera podgląd kamery
-na żywo, a pod nim dwa przyciski:
+Po najechaniu na kafel K7 albo na salę konferencyjną na schemacie pojawia się przycisk **„Mapa stref ▶”**. Otwiera on
+okienko z obrazem z nagrania i heatmapą. Gdy pokaz mapy jest ustawiony, zwykłe kliknięcie kafla K7 też otwiera mapę.
 
-* **Mapa stref (esp_workshop) – odtwórz nagranie:** obok siebie nagrany obraz z kamery i mapa sali z sektorami
-  A1–C2, odtwarzane synchronicznie. Na mapie widać zaburzenie sygnału (heatmapa), węzły TX1, RX1 i RX2, strefę
-  wskazaną przez model (zielona ramka), szacowaną pozycję i prawdopodobieństwa stref. Liczy to ten sam kod co
-  `./esp.sh live` (`esp_workshop/tools/live_map.py`), tylko importowany, bez zmian w `esp_workshop`.
-* **Nagraj zdarzenie (kamera + CSI):** nagrywa obraz z kamery w przeglądarce i pakiety CSI ze strumienia.
-  **Przez pierwsze 10 s sala musi być pusta** (kalibracja mapy). „Zakończ nagranie” zapisuje zdarzenie
-  w `zdarzenia/<nazwa>/` (`kamera.webm`, `csi.csv`, `meta.json`) i w tle przelicza mapę (`strefy.json`).
-  Potem zdarzenie można odtworzyć. Wymaga działającego strumienia, czyli `scan.py --panel`.
+Dwa niezależne pokazy, każdy to nagranie CSI (plik CSV albo folder) z opcjonalnym wideo, odtwarzane w pętli:
 
-Przy pierwszym uruchomieniu panel sam trenuje model stref (`esp_workshop/tools/train_zones.py` na nagraniach
-`lezaki2–4`, ok. 20 s → `state/strefy_model.joblib`) i buduje zdarzenie demonstracyjne `demo_lezaki5`.
-To nagrania `lezaki5`, których model nie widział: kolejno pusta sala, A1, B1, C1, A2, B2, C2, bez wideo,
-z prawdziwą etykietą przy mapie. Model trafia strefę w ok. 73% klatek (losowo byłoby 14%). Ręcznie:
+* **mapa** (K7): kafel K7 pokazuje wideo z nagrania, a jego okno mapę stref (heatmapa RTI, sektory A1–C2, strefa z modelu)
+  i flagi silnika `rt_engine` (ktoś jest, więcej niż 1 osoba, ktoś idzie, wzmożony ruch). Wszystko liczone na **tych
+  samych** pakietach. Reszta panelu działa dalej na żywo z ESP.
+* **sala** (opcjonalnie): bloki K1–K6, alarmy i dziennik idą z nagrania zamiast z ESP, a wideo trafia do kafelków K1–K6.
+
+Prezentacja: sala na żywo z ESP, mapa stref (K7) z nagrania (to samo robi `../start.sh`):
 
 ```bash
-.venv/bin/python zones.py model                    # trening modelu stref
-.venv/bin/python zones.py demo                     # zdarzenie demonstracyjne z lezaki5
-.venv/bin/python zones.py build zdarzenia/<nazwa>  # ponowne przeliczenie nagranego zdarzenia
+.venv/bin/python scan.py --panel --mapa-csv ../esp_workshop/data/pokaz \
+    --mapa-wideo ../esp_workshop/IMG_3163_h264.mp4 --mapa-start 1.9
 ```
+
+Bez ESP wystarczy sam panel: `.venv/bin/python panel.py --mapa-csv … --mapa-wideo … --mapa-start 1.9 [--sala-csv … --sala-wideo …]`.
+Te same opcje przyjmuje `realtime.py live|replay --panel`.
+
+* `--mapa-start S` to sekunda nagrania CSI, w której zaczyna się wideo (może być ujemna). Pętla obejmuje część wspólną CSV
+  i wideo, więc CSV może być dłuższe. Dla `pokaz` + `IMG_3163` wynik 1,9 s pochodzi ze znaczników czasu: iPhone zaczął
+  nagrywać o 19:30:19, a CSV o 19:30:17,54. W oknie mapy stref przyciski **±0,25 s** przesuwają wideo na żywo. Dziennik podaje wtedy
+  wartość do wpisania w komendzie.
+* Gdy pliki są podane w komendzie startu, panel **nie pokazuje ładowania plików** (API też je odrzuca). Bez nich
+  formularz w oknie mapy stref pozwala wskazać CSV/folder i wideo.
+* **Pusta sala** (kalibracja obu algorytmów) jest dokładana przed nagraniem: folder `pusty` tej samej sesji, a gdy samo
+  nagranie jest jedyną etykietą sesji (jak `pokaz`, zapisane jako „pusty”, choć ktoś chodzi), `pusty` z najbliższej
+  wcześniejszej sesji z tymi samymi płytkami (tu `lezaki5/pusty`). Można ją wskazać ręcznie: `--mapa-pusta`.
+* Wideo najlepiej w H.264 (`.mp4`), bo HEVC z iPhone'a (`.MOV`) nie działa w każdej przeglądarce. Konwersja:
+  `ffmpeg -i IMG.MOV -c:v libx264 -crf 22 -vf scale=1280:-2 -an -movflags +faststart IMG_h264.mp4`.
+* Przeliczenie trwa kilka–kilkadziesiąt sekund i trafia do `state/pokaz/`, więc kolejne starty są natychmiastowe. Model
+  stref `state/strefy_model.joblib` powstaje sam przy pierwszym użyciu (wymaga scikit-learn z `requirements.txt`).
+* `.venv/bin/python pokaz.py <csv|folder>` przelicza nagranie i wypisuje podsumowanie flag (test).
 
 Te same akcje są dostępne przez API (np. dla prawdziwego czytnika kart):
 `curl -X POST http://127.0.0.1:8000/api/karta`, `…/api/dym?stan=1`, `…/api/strefa?stan=1|0|auto`,
@@ -168,8 +179,8 @@ z trafnych sekund przy włączonej i wyłączonej flagi:
 | `realtime.py` | CLI: `live` (strumień UDP), `replay`, `report` |
 | `panel.py` | panel alarmowy: scenariusze, alarmy, serwer HTTP i API |
 | `web/panel.html` | strona panelu (kamera w blokach, schemat, flagi, sterowanie, dziennik, mapa stref) |
-| `zones.py` | mapa stref z esp_workshop: model, przeliczanie nagranych zdarzeń, demo |
-| `zdarzenia/` | nagrane zdarzenia (kamera + CSI + mapa stref), poza gitem |
+| `pokaz.py` | pokaz z nagrania: CSV/folder → flagi silnika + mapa stref na tej samej osi czasu (pętla w panelu) |
+| `zones.py` | mapa stref z esp_workshop: model, klatki heatmapy (używane przez `pokaz.py`) |
 | `rt_engine.py` | silnik: łącza, historia 5 min, podstawa i kalibracja, flagi, potwierdzanie, zdarzenia, anomalie |
 | `rt_sources.py` | źródła pakietów: strumień UDP z esp_workshop i pliki CSV |
 | `dsp.py` | normalizacja AGC, filtr Hampela, resampling, filtr, PCA |

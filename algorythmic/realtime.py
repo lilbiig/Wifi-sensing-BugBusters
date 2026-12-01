@@ -173,6 +173,9 @@ def main():
         p.add_argument("--bez-przegladarki", action="store_true", help="panel: nie otwieraj przeglądarki")
         p.add_argument("--godziny-zamkniecia", default="", metavar="22:00-06:00,...",
                        help="panel: godziny, w których strefa jest zamknięta")
+        if p is not rr:
+            from panel import add_show_args
+            add_show_args(p)
     args = ap.parse_args()
 
     calib = args.calib_s if args.calib_s is not None else (0.0 if args.baseline else args.calib_default)
@@ -183,8 +186,9 @@ def main():
     panel = None
     if args.panel and args.mode != "report":
         from panel import Panel
+        from panel import shows_from_args
         panel = Panel(args.panel, closed_hours=[h for h in args.godziny_zamkniecia.split(",") if h],
-                      open_browser=not args.bez_przegladarki)
+                      open_browser=not args.bez_przegladarki, shows=shows_from_args(args))
         say("# " + panel.describe())
 
     if args.mode == "live":

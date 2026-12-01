@@ -22,7 +22,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:16px;padding:16p
 .tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;align-content:start}
 .tile.wide{grid-column:span 2;aspect-ratio:32/10}
 .tile.st-map{border-color:var(--accent)}.st-map .badge{background:rgba(74,168,255,.2);color:var(--accent)}
-.hoverbtn{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;z-index:2;background:var(--accent);border-color:var(--accent);color:#06121f;font-size:15px;padding:10px 18px;box-shadow:0 6px 20px rgba(0,0,0,.5)}
+.hoverbtn{position:absolute;right:10px;bottom:10px;display:none;z-index:2;background:var(--accent);border-color:var(--accent);color:#06121f;font-size:12.5px;padding:4px 10px;min-height:30px;box-shadow:0 4px 12px rgba(0,0,0,.45)}
 .tile:hover .hoverbtn,.tile:focus-within .hoverbtn{display:block}
 #plan .mapbtn{display:none;cursor:pointer}
 #plan .room:hover .mapbtn{display:inline}
@@ -103,6 +103,17 @@ button.rec{background:var(--alarm);border-color:var(--alarm);color:#fff}
 .zstat{font-size:14px;font-weight:650;margin:8px 0 4px}
 .zbar{display:grid;grid-template-columns:46px minmax(0,1fr) 42px;gap:6px;align-items:center;font-size:12.5px;margin-top:3px}
 .zbar .track i{background:#7cff6b}
+.zform{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.5fr) 110px 90px auto;gap:8px;align-items:end;padding:12px 16px 0}
+.zform label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--mute)}
+.zform input{font:500 14px system-ui,sans-serif;background:#0f1318;color:var(--ink);border:1px solid #333d49;border-radius:8px;padding:9px 10px;min-height:40px;width:100%}
+.zmsg{padding:6px 16px 0;font-size:13px;color:var(--mute)}.zmsg.err{color:var(--alarm)}
+.zseek{flex:1;min-width:160px;accent-color:var(--warn)}
+.zeng{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.zeng h4{margin:0 0 8px;font-size:13px;color:var(--mute);font-weight:600}
+.zeng .meter{grid-template-columns:96px minmax(0,1fr) 56px}
+.pill.show{color:var(--warn)}
+.zsync{display:flex;align-items:center;gap:6px}.zsync .mute{min-width:92px;text-align:center}
+@media(max-width:900px){.zform{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 @media(max-width:800px){.zwrap{grid-template-columns:minmax(0,1fr)}}
 .mfoot{padding:10px 16px;font-size:14px;color:#c9d1db}
 .close{font-size:20px;line-height:1;width:40px;padding:0}
@@ -147,6 +158,7 @@ button.rec{background:var(--alarm);border-color:var(--alarm);color:#fff}
         <button id="smoke">Dym: wył.</button>
         <button id="zone">Strefa: wg godzin</button>
         <button id="nocard">Wejście bez karty: wył.</button>
+        <button id="showbtn" class="wide">K7: mapa stref z nagrania (CSV + wideo)</button>
         <button id="ack" class="danger wide">Potwierdź wszystkie</button>
       </div>
     </div>
@@ -163,21 +175,32 @@ button.rec{background:var(--alarm);border-color:var(--alarm);color:#fff}
       <div class="mview" id="mview"><div class="ph">kamera wyłączona – użyj „Włącz kamerę”</div><video class="live" muted playsinline></video><div class="smoke"></div><div class="recov" id="recov" hidden></div></div>
       <div class="mfoot" id="mfoot"></div>
       <div class="mtools" id="mtools" hidden>
-        <button id="zopen">Mapa stref (esp_workshop) – odtwórz nagranie</button>
-        <button id="recbtn">Nagraj zdarzenie (kamera + CSI)</button>
-        <span class="mute" id="recinfo"></span>
+        <button id="zopen">Mapa stref (esp_workshop) – pokaz z nagrania</button>
       </div>
     </div>
     <div id="mzone" hidden>
+      <form class="zform" id="zform" autocomplete="off">
+        <label>Nagranie CSI: plik CSV albo folder (np. esp_workshop/data/lezaki5)<input id="zcsi" list="zlist" required placeholder="esp_workshop/data/lezaki5"></label>
+        <label>Wideo (opcjonalnie: mp4, webm, mov)<input id="zwid" list="zvlist" placeholder="ścieżka do pliku wideo"></label>
+        <label>Wideo startuje w [s] CSI<input id="zoff" type="number" step="0.05" value="0"></label>
+        <label>Pusta sala [s]<input id="zcalib" type="number" step="1" min="0" placeholder="auto"></label>
+        <button id="zload" type="submit">Wczytaj i odtwarzaj</button>
+        <datalist id="zlist"></datalist><datalist id="zvlist"></datalist>
+      </form>
+      <div class="zmsg" id="zmsg"></div>
       <div class="mtools">
-        <select id="zsel" aria-label="Nagrane zdarzenie"></select>
         <button id="zplay">Pauza</button>
+        <input type="range" class="zseek" id="zseek" min="0" max="1" step="0.1" value="0" aria-label="Pozycja w nagraniu">
         <span class="mute" id="ztime"></span>
-        <button id="zback" style="margin-left:auto">Wróć do podglądu na żywo</button>
+        <span class="zsync" id="zsync"><button class="small" id="zsm" title="start wideo o 0,25 s wcześniej w nagraniu CSI">−0,25 s</button><span class="mute" id="zsv"></span><button class="small" id="zsp" title="start wideo o 0,25 s później w nagraniu CSI">+0,25 s</button></span>
+        <button id="zstop">Zakończ pokaz</button>
+        <button id="zback" style="margin-left:auto">Wróć do podglądu</button>
       </div>
       <div class="zwrap">
-        <div class="zvideo"><div class="ph" id="zph">brak nagrania wideo dla tego zdarzenia</div><video id="zvid" muted playsinline></video><div class="zlabel" id="zcal" hidden>kalibracja – pusta sala</div></div>
-        <div class="zmap"><canvas id="zcan"></canvas><div class="zstat" id="zstat"></div><div id="zbars"></div></div>
+        <div class="zvideo"><div class="ph" id="zph">pokaz bez wideo</div><video id="zvid" class="pokaz" muted playsinline></video><div class="zlabel" id="zcal" hidden></div></div>
+        <div class="zmap"><canvas id="zcan"></canvas><div class="zstat" id="zstat"></div><div id="zbars"></div>
+          <div class="zeng"><h4>Silnik CSI – osoby i aktywność (te same dane)</h4><div class="flags" id="zflags"></div><div id="zmeters"></div></div>
+        </div>
       </div>
     </div>
   </div>
@@ -195,9 +218,9 @@ const SIGN='<svg class="sign" viewBox="0 0 24 24"><path d="M12 2 23 21H1z" fill=
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const lvl=b=>!b?"ok":b.status==="ALARM"?"alarm":b.status==="OSTRZEŻENIE"?"warn":"ok";
-let stream=null,state=null,lastAlarms=new Set(),audio=null,modalKey=null;
+let stream=null,state=null,lastAlarms=new Set(),audio=null,modalKey=null,P=null,Pat=0;
 
-$("tiles").innerHTML=ORDER.map((k,i)=>`<div class="tile${k==="mapa_stref"?" wide":""}" id="t-${k}" data-open="${k}">
+$("tiles").innerHTML=ORDER.map((k,i)=>`<div class="tile" id="t-${k}" data-open="${k}">
   ${k==="mapa_stref"?'<button class="hoverbtn" data-zone="1">Mapa stref ▶ kamera + heatmapa</button>':''}
   <div class="ph">kamera wyłączona</div><video class="live" muted playsinline></video><div class="smoke"></div>
   <div class="top"><div><h2>${SIGN}<span class="cam">K${i+1}</span><span class="name"></span></h2><p></p></div><span class="badge">OK</span></div>
@@ -210,7 +233,7 @@ $("rooms").innerHTML=RECTS.map(([k,x,y,w,h])=>{const i=ORDER.indexOf(k)+1;
 
 const post=p=>fetch(p,{method:"POST"}).catch(()=>{});
 function openModal(k){modalKey=k;showLive();$("modal").classList.add("open");attach();render(state)}
-function closeModal(){modalKey=null;$("modal").classList.remove("open");zStop()}
+function closeModal(){modalKey=null;$("modal").classList.remove("open")}
 document.addEventListener("click",e=>{
   const b=e.target.closest("button");
   if(b&&b.dataset.zone){openModal("mapa_stref");openZone();return}
@@ -225,9 +248,29 @@ $("ack").onclick=()=>post("/api/potwierdz?blok=wszystkie");
 $("smoke").onclick=()=>post("/api/dym?stan="+(state&&state.wejscia.dym?0:1));
 $("nocard").onclick=()=>post("/api/bez_karty?stan="+(state&&state.wejscia.bez_karty?0:1));
 $("zone").onclick=()=>{const z=state?state.wejscia.strefa:"auto";post("/api/strefa?stan="+(z==="auto"?1:z===true?0:"auto"))};
+function celOf(v){
+  // K7 mapa stref (kafelek, okno mapy i podgląd K7 w okienku) -> pokaz mapy, gdy ma wideo;
+  // reszta -> pokaz sali, gdy ma wideo; inaczej kamera
+  const mp=v.id==="zvid"||!!v.closest("#t-mapa_stref")||(!!v.closest("#mview")&&modalKey==="mapa_stref");
+  if(mp&&P&&P.mapa&&P.mapa.aktywny&&P.mapa.wideo)return "mapa";
+  if(P&&P.sala&&P.sala.aktywny&&P.sala.wideo)return "sala";
+  return null;
+}
 function attach(){
-  document.querySelectorAll("video.live").forEach(v=>{v.srcObject=stream;if(stream)v.play().catch(()=>{})});
-  document.querySelectorAll(".ph").forEach(p=>p.hidden=!!stream);
+  document.querySelectorAll("video.live,video.pokaz").forEach(v=>{
+    const c=celOf(v),url=c?`/pokaz/${c}/wideo?n=${P[c].nr}`:"";
+    if(c){if(v.srcObject)v.srcObject=null;
+      if(v.dataset.src!==url){v.dataset.src=url;v.dataset.cel=c;v.style.visibility="hidden";v.src=url;
+        if(!v.dataset.sync){v.dataset.sync=1;for(const e of ["loadedmetadata","seeked","canplay"])v.addEventListener(e,()=>syncVideo(v))}}}
+    else{if(v.dataset.src){delete v.dataset.src;delete v.dataset.cel;v.removeAttribute("src");v.load()}
+      v.style.visibility="";
+      if(v.classList.contains("live")&&v.srcObject!==stream){v.srcObject=stream;if(stream)v.play().catch(()=>{})}}
+    const ph=v.parentElement.querySelector(".ph");
+    if(ph)ph.hidden=!!(c||(stream&&v.classList.contains("live")));
+  });
+  syncAll();
+  const k=P&&P.mapa||{};
+  $("zph").textContent=k.aktywny?"pokaz mapy stref bez wideo":"brak pokazu mapy stref";
 }
 $("cam").onclick=async()=>{
   try{
@@ -249,18 +292,32 @@ function meter(name,val,max,marks,txt){
 }
 const lg=v=>Math.log10(Math.max(1,v||1));
 function badgeText(b,k){if(k==="kontrolna")return"KONTROLNA";if(k==="mapa_stref")return"MAPA STREF";return b.status==="ALARM"?"ALARM "+b.od:b.status==="OSTRZEŻENIE"?"OSTRZEŻENIE "+b.od:"OK"}
+const FLAGHTML=s=>FLAGS.map(([k,n,c])=>`<span class="flag ${s.flagi&&s.flagi[k]?"on "+c:""}">${n}</span>`).join("");
+function metersHtml(s){
+  const c=s.cechy||{},pr=s.progi||{};
+  return meter("ruch",c.ruch,1,[pr.obecnosc_ruch,pr.ruch],(100*(c.ruch||0)).toFixed(0)+"%")+
+    meter("energia ruchu",lg(c.energia),lg(30),[lg(pr.wiele_osob),lg(pr.wzmozony)],(c.energia||0).toFixed(1)+"×")+
+    meter("zmiana kanału",lg(c.zmiana_kanalu),lg(300),[lg(pr.zmiana_kanalu)],(c.zmiana_kanalu||0).toFixed(0)+"×");
+}
 function render(s){
   if(!s)return;state=s;
+  const np=s.pokaz||{},sig=x=>["mapa","sala"].map(c=>{const v=x&&x[c]||{};return [v.nr,v.aktywny,v.wideo].join()}).join("|");
+  const changed=sig(P)!==sig(np);
+  P=np;Pat=performance.now();
+  const K=P.mapa||{},S=P.sala||{};
+  if(changed){attach();zLoadDoc();
+    if(K.aktywny&&document.activeElement!==$("zcsi")&&document.activeElement!==$("zwid")){$("zcsi").value=K.nazwa||"";$("zwid").value=K.wideo_sciezka||"";$("zoff").value=K.wideo_start||0}}
   $("clock").textContent=s.czas||"--:--:--";
-  $("mode").textContent="podstawa: "+(s.mode||"–");
+  $("mode").textContent=S.aktywny?`pokaz sali: ${S.nazwa}${S.etykieta?" · "+S.etykieta:""}`:"podstawa: "+(s.mode||"–");
+  $("mode").classList.toggle("show",!!S.aktywny);
+  $("showbtn").textContent=K.aktywny?`K7: mapa stref – ${K.nazwa}`:"K7: mapa stref z nagrania (CSV + wideo)";
+  $("showbtn").classList.toggle("on",!!K.aktywny);
+  zStatus();
   const calib=s.kalibracja;$("calib").classList.toggle("on",!!calib);
   if(calib){$("calibbar").style.width=(100*(1-calib.zostalo/calib.razem))+"%";$("calibtxt").textContent=calib.zostalo.toFixed(0)+" s"}
   $("links").innerHTML=Object.entries(s.lacza||{}).map(([k,v])=>`${esc(k)} <b>${v}</b>/s`).join(" &nbsp; ");
-  $("flags").innerHTML=FLAGS.map(([k,n,c])=>`<span class="flag ${s.flagi&&s.flagi[k]?"on "+c:""}">${n}</span>`).join("");
-  const c=s.cechy||{},pr=s.progi||{};
-  $("meters").innerHTML=meter("ruch",c.ruch,1,[pr.obecnosc_ruch,pr.ruch],(100*(c.ruch||0)).toFixed(0)+"%")+
-    meter("energia ruchu",lg(c.energia),lg(30),[lg(pr.wiele_osob),lg(pr.wzmozony)],(c.energia||0).toFixed(1)+"×")+
-    meter("zmiana kanału",lg(c.zmiana_kanalu),lg(300),[lg(pr.zmiana_kanalu)],(c.zmiana_kanalu||0).toFixed(0)+"×");
+  $("flags").innerHTML=FLAGHTML(s);
+  $("meters").innerHTML=metersHtml(s);
   const w=s.wejscia||{};
   $("smoke").textContent="Dym: "+(w.dym?"WŁĄCZONY":"wył.");$("smoke").classList.toggle("on",!!w.dym);
   $("zone").textContent="Strefa: "+(w.strefa==="auto"?"wg godzin"+(w.strefa_zamknieta?" (zamknięta)":""):w.strefa?"ZAMKNIĘTA":"otwarta");
@@ -272,11 +329,11 @@ function render(s){
     const L=PASSIVE[k]||lvl(b);
     if(L==="alarm"){alarms.add(k+b.od);na++}if(L==="warn")nw++;
     const el=$("t-"+k);
-    el.className="tile st-"+L+(k==="mapa_stref"?" wide":"")+(k==="zadymienie"&&w.dym?" dym":"");
+    el.className="tile st-"+L+(k==="zadymienie"&&w.dym?" dym":"");
     el.querySelector(".name").textContent=b.pomieszczenie;
     el.querySelector("p").textContent=b.tytul;
     el.querySelector(".badge").textContent=badgeText(b,k);
-    el.querySelector(".detail").textContent=b.detail||"";
+    el.querySelector(".detail").textContent=k==="mapa_stref"&&K.aktywny?`mapa stref z nagrania – kliknij · ${K.etykieta||K.nazwa}`:b.detail||"";
     el.querySelector(".ackbtn").hidden=!(L==="alarm"||L==="warn");
     const r=$("r-"+k);
     r.querySelector("rect").setAttribute("fill",COL[L]+(L==="alarm"?"cc":L==="warn"?"aa":"55"));
@@ -294,58 +351,110 @@ function render(s){
     $("mview").classList.toggle("dym",modalKey==="zadymienie"&&!!w.dym);
     $("mfoot").textContent=b.opis+(b.detail?" – "+b.detail:"");
     $("mtools").hidden=modalKey!=="mapa_stref";
-    const nr=s.nagrywanie,ov=$("recov");
-    ov.hidden=!nr;
-    if(nr){const cal=nr.sekund<nr.calib_s;ov.className="recov "+(cal?"cal":"rec");
-      ov.textContent=cal?`KALIBRACJA: pusta sala – zostało ${Math.ceil(nr.calib_s-nr.sekund)} s`:`● NAGRYWANIE ${fmtT(nr.sekund-nr.calib_s)} · ${nr.pakiety} pakietów CSI`}
+    const ov=$("recov"),own=modalKey==="mapa_stref"&&K.aktywny?K:S;ov.hidden=!own.aktywny;
+    if(own.aktywny){ov.className="recov cal";ov.textContent=`NAGRANIE · ${own.etykieta||own.nazwa}`}
   }
   $("log").innerHTML=(s.dziennik||[]).map(e=>`<li class="${esc(e.poziom)}"><time>${esc(e.czas)}</time><span><b>${esc(e.tytul)}</b> · ${esc(e.tekst)}</span></li>`).join("")||'<li class="info"><time></time><span>brak wpisów</span></li>';
 }
-// ---------------------------------------------------------------- mapa stref (K6)
+// ---------------------------------------------------------------- pokaz z nagrania + mapa stref (K7)
 const fmtT=t=>{t=Math.max(0,Math.floor(t));return Math.floor(t/60)+":"+String(t%60).padStart(2,"0")};
-const Z={doc:null,name:null,playing:false,start:0,pos:0,raf:0};
-function showLive(){$("mlive").hidden=false;$("mzone").hidden=true;$("mbox").classList.remove("zone");$("mbadge").hidden=false;zStop()}
-async function loadEvents(pick){
-  const ev=await (await fetch("/api/zdarzenia",{cache:"no-store"})).json();
-  $("zsel").innerHTML=ev.map(e=>`<option value="${esc(e.nazwa)}" ${e.gotowe?"":"disabled"}>${esc(e.nazwa)}${e.wideo?" · kamera":""}${e.gotowe?"":" ("+esc(e.stan)+")"}</option>`).join("")||"<option disabled>brak nagranych zdarzeń</option>";
-  const ready=ev.filter(e=>e.gotowe);
-  const name=(ready.find(e=>e.nazwa===pick)||ready[0]||{}).nazwa;
-  if(name){$("zsel").value=name;await zLoad(name)}else{$("zstat").textContent=ev.length?"zdarzenia jeszcze się przeliczają: "+esc(ev[0].stan):"brak nagranych zdarzeń"}
-  return ev;
+const Z={doc:null,dane:null,nr:-1,seeking:false};
+const VID=/\.(mp4|webm|mov|m4v|ogv|mkv)$/i;
+function showPos(c){const v=P&&P[c];if(!v||!v.aktywny)return 0;const span=Math.max(v.do-v.od,1);return v.od+(v.pos-v.od+(v.pauza?0:(performance.now()-Pat)/1000))%span}
+function showLive(){$("mlive").hidden=false;$("mzone").hidden=true;$("mbox").classList.remove("zone");$("mbadge").hidden=false}
+async function zLoadDoc(){
+  const k=P&&P.mapa||{},nr=k.aktywny?k.nr:-1;
+  if(nr===Z.nr)return;Z.nr=nr;Z.doc=Z.dane=null;
+  if(nr<0)return;
+  const d=await (await fetch("/pokaz/mapa/dane.json",{cache:"no-store"})).json();
+  if(Z.nr===nr){Z.dane=d;Z.doc=d.strefy}
 }
-async function openZone(pick,startAt){
+async function openZone(){
   $("mlive").hidden=true;$("mzone").hidden=false;$("mbox").classList.add("zone");$("mbadge").hidden=true;
-  $("mtitle").textContent="K7 · Sala konferencyjna · mapa stref (esp_workshop) – nagrane zdarzenie";
-  await loadEvents(pick);
-  if(startAt&&Z.doc){Z.pos=startAt;if(Z.doc.video)$("zvid").currentTime=startAt;zPlay()}
+  $("mtitle").textContent="K7 · Sala konferencyjna · mapa stref (esp_workshop) + silnik CSI – nagranie w pętli";
+  const k=P&&P.mapa||{};
+  if(k.aktywny){$("zcsi").value=k.nazwa||"";$("zwid").value=k.wideo_sciezka||"";$("zoff").value=k.wideo_start||0}
+  else if(!$("zcsi").value)$("zcsi").value=localStorage.getItem("pokaz_csi")||"esp_workshop/data/pokaz";
+  if(!k.aktywny&&!$("zwid").value)$("zwid").value=localStorage.getItem("pokaz_wideo")||"";
+  attach();zStatus();
+  if(P&&P.cli)return;
+  try{const list=await (await fetch("/api/pokaz/podpowiedzi",{cache:"no-store"})).json();
+    $("zlist").innerHTML=list.filter(x=>!VID.test(x)).map(x=>`<option value="${esc(x)}">`).join("");
+    $("zvlist").innerHTML=list.filter(x=>VID.test(x)).map(x=>`<option value="${esc(x)}">`).join("");
+  }catch(e){}
 }
-async function zLoad(name){
-  zStop();
-  Z.doc=await (await fetch(`/zdarzenia/${encodeURIComponent(name)}/strefy.json`,{cache:"no-store"})).json();Z.name=name;Z.pos=0;
-  const v=$("zvid");
-  if(Z.doc.video){v.src=`/zdarzenia/${encodeURIComponent(name)}/kamera.webm`;$("zph").hidden=true}
-  else{v.removeAttribute("src");v.load();$("zph").hidden=false}
-  zPlay();
+function zStatus(){
+  const m=$("zmsg"),p=P&&P.mapa||{},cli=!!(P&&P.cli);
+  $("zform").hidden=cli;
+  m.className="zmsg"+(p.blad?" err":"");
+  m.textContent=p.blad?"Błąd: "+p.blad:p.stan&&p.stan!=="odtwarzanie"?p.stan:p.aktywny?
+    `${p.nazwa}${p.wideo?" + "+p.wideo:" (bez wideo)"} · pętla ${p.petla}`+(p.pusta_sala?` · pusta sala: ${p.pusta_sala}`:"")+
+    (p.strefy?"":` · mapa stref niedostępna: ${p.strefy_blad||"?"}`):cli?"Pokaz mapy stref nie został ustawiony w komendzie startu.":"Wskaż nagranie CSI (plik CSV albo folder sesji) i opcjonalnie plik wideo.";
+  $("zplay").textContent=p.pauza?"Odtwórz":"Pauza";
+  $("zplay").disabled=$("zseek").disabled=!p.aktywny;
+  $("zstop").hidden=cli;$("zstop").disabled=!p.aktywny;
+  $("zsync").hidden=!(p.aktywny&&p.wideo);
+  $("zsv").textContent=p.aktywny?`wideo od ${(+p.wideo_start||0).toFixed(2)} s`:"";
 }
-function zPlay(){if(!Z.doc)return;Z.playing=true;$("zplay").textContent="Pauza";
-  if(Z.doc.video){const v=$("zvid");if(v.ended)v.currentTime=0;v.play().catch(()=>{})}
-  Z.start=performance.now()-Z.pos*1000;cancelAnimationFrame(Z.raf);Z.raf=requestAnimationFrame(zTick)}
-function zPause(){Z.playing=false;$("zplay").textContent="Odtwórz";$("zvid").pause()}
-function zStop(){zPause();cancelAnimationFrame(Z.raf)}
+$("zform").onsubmit=async e=>{
+  e.preventDefault();
+  const q=new URLSearchParams({cel:"mapa",csi:$("zcsi").value.trim(),wideo:$("zwid").value.trim(),start:$("zoff").value||0,calib:$("zcalib").value});
+  localStorage.setItem("pokaz_csi",$("zcsi").value.trim());localStorage.setItem("pokaz_wideo",$("zwid").value.trim());
+  $("zmsg").className="zmsg";$("zmsg").textContent="Wysyłam…";
+  const r=await (await fetch("/api/pokaz?"+q,{method:"POST"})).json().catch(()=>({ok:false,blad:"brak połączenia"}));
+  if(!r.ok){$("zmsg").className="zmsg err";$("zmsg").textContent="Błąd: "+r.blad}
+};
+$("zplay").onclick=()=>post("/api/pokaz/pauza?cel=mapa&stan="+(P&&P.mapa&&P.mapa.pauza?0:1));
+$("zstop").onclick=()=>post("/api/pokaz/stop?cel=mapa");
+const nudge=d=>{const k=P&&P.mapa;if(k&&k.aktywny)post(`/api/pokaz/sync?cel=mapa&start=${((+k.wideo_start||0)+d).toFixed(2)}`)};
+$("zsm").onclick=()=>nudge(-0.25);$("zsp").onclick=()=>nudge(0.25);
+$("zseek").oninput=()=>{Z.seeking=true};
+$("zseek").onchange=e=>{Z.seeking=false;post("/api/pokaz/skok?cel=mapa&t="+e.target.value)};
+// wideo pokazów zsynchronizowane z zegarem pokazu (serwer): czas wideo = czas CSI - start wideo.
+// Grają cały czas, także ukryte (okno mapy / podgląd), więc po otwarciu okna film jest od razu we właściwym miejscu,
+// a heatmapa (liczona z tego samego zegara) mu odpowiada. Świeżo załadowane wideo jest niewidoczne do pierwszego trafienia.
+function syncVideo(v){
+  const c=v.dataset.cel,p=P&&P[c];
+  if(!p||!p.aktywny)return;
+  const d=v.duration;if(!d||isNaN(d))return;
+  const t=showPos(c)-(+p.wideo_start||0),run=!(p.pauza||t<0||t>d);
+  const target=Math.min(Math.max(t+(run?0.12:0),0),d-0.05);     // +0,12 s: czas na samo przewinięcie
+  const off=Math.abs(v.currentTime-target);
+  if(off>0.3&&!v.seeking)v.currentTime=target;
+  if(!run){if(!v.paused)v.pause()}else if(v.paused)v.play().catch(()=>{});
+  if(v.style.visibility==="hidden"&&!v.seeking&&off<=0.3)v.style.visibility="";
+}
+const syncAll=()=>document.querySelectorAll("video[data-src]").forEach(syncVideo);
+setInterval(syncAll,200);
+function zEngine(t){
+  const D=Z.dane;if(!D||!D.silnik.length){$("zflags").innerHTML="";$("zmeters").innerHTML="";return}
+  const a=D.silnik;let lo=0,hi=a.length-1;
+  while(lo<hi){const m=(lo+hi+1)>>1;if(a[m].t<=t)lo=m;else hi=m-1}
+  const o={flagi:a[lo].flagi,cechy:a[lo].cechy,progi:D.progi};
+  $("zflags").innerHTML=FLAGHTML(o);$("zmeters").innerHTML=metersHtml(o);
+}
 function zTick(){
-  if(!Z.doc)return;
-  const fr=Z.doc.frames,end=fr.length?fr[fr.length-1].t:0,v=$("zvid");
-  let t=Z.doc.video&&!isNaN(v.currentTime)&&v.currentTime>0?v.currentTime:Z.playing?(performance.now()-Z.start)/1000:Z.pos;
-  if(Z.playing&&!Z.doc.video)Z.pos=t;
-  if(t>=end&&(!Z.doc.video||v.ended)){Z.pos=0;zPause()}
-  let i=0;while(i<fr.length-1&&fr[i].t<t)i++;
-  zDraw(fr[i],t,end);
-  Z.raf=requestAnimationFrame(zTick);
+  requestAnimationFrame(zTick);
+  if($("mzone").hidden||!P)return;
+  const k=P.mapa||{},t=showPos("mapa");
+  if(!Z.seeking){$("zseek").min=k.od||0;$("zseek").max=k.do||1;$("zseek").value=t}
+  $("ztime").textContent=k.aktywny?`${fmtT(t-(k.od||0))} / ${fmtT((k.do||0)-(k.od||0))} · pętla ${k.petla}`:"";
+  $("zcal").hidden=!(k.aktywny&&k.etykieta);$("zcal").textContent="nagranie: "+(k.etykieta||"");
+  zEngine(t);
+  const cv=$("zcan");
+  if(!Z.doc){cv.style.height="0px";$("zstat").textContent=k.aktywny?(Z.dane?"mapa stref niedostępna dla tego nagrania":"wczytuję…"):"";$("zbars").innerHTML="";return}
+  const fr=Z.doc.frames;let lo=0,hi=fr.length-1;
+  while(lo<hi){const m=(lo+hi+1)>>1;if(fr[m].t<=t)lo=m;else hi=m-1}
+  zDraw(fr[lo]);
 }
 const STOPS=[[0,[0,0,4]],[.25,[87,16,110]],[.5,[188,55,84]],[.75,[249,142,9]],[1,[252,255,164]]];
 function cmap(x){x=Math.max(0,Math.min(1,x));for(let k=1;k<STOPS.length;k++){const [b,cb]=STOPS[k],[a,ca]=STOPS[k-1];if(x<=b){const f=(x-a)/(b-a);return ca.map((c,j)=>Math.round(c+(cb[j]-c)*f))}}return STOPS[4][1]}
 const off=document.createElement("canvas");
-function zDraw(f,t,end){
+// próg aktywacji mapy: poniżej niego (wszystkie kafelki praktycznie czarne – osoba poza obszarem między płytkami)
+// nie podświetlamy strefy ani pozycji, bo model i tak „zgadywałby”. Względem skali kolorów i progu obecności.
+const PROG_AKT=0.25, PROG_OBEC=1.7;     // ułamek skali kolorów, wielokrotność progu obecności z live_map
+function zActive(f,d){let m=0;for(const r of f.img)for(const v of r)if(v>m)m=v;const thr=Math.max(PROG_AKT*d.vmax,PROG_OBEC*(d.prog||3));return [m>=thr,m,thr]}
+function zDraw(f){
   const d=Z.doc,cv=$("zcan"),dpr=window.devicePixelRatio||1,W=cv.clientWidth,H=W*d.room.h/d.room.w;
   if(!f||!W)return;
   cv.style.height=H+"px";cv.width=W*dpr;cv.height=H*dpr;const g=cv.getContext("2d");g.setTransform(dpr,0,0,dpr,0,0);
@@ -356,47 +465,24 @@ function zDraw(f,t,end){
   g.lineWidth=1;g.strokeStyle="rgba(255,255,255,.28)";g.fillStyle="rgba(255,255,255,.7)";g.font="600 13px system-ui";
   const zid=(f.zone||"").toUpperCase();
   for(const z of d.zones){g.strokeRect(X(z.x0),Y(z.y1),(z.x1-z.x0)*sx,(z.y1-z.y0)*sy);g.fillText(z.id,X(z.x0)+6,Y(z.y1)+17)}
-  const hz=d.zones.find(z=>z.id.toUpperCase()===zid);
-  if(hz&&f.p>=.35){g.lineWidth=4;g.strokeStyle=`rgba(124,255,107,${Math.min(1,.35+f.p)})`;g.strokeRect(X(hz.x0)+2,Y(hz.y1)+2,(hz.x1-hz.x0)*sx-4,(hz.y1-hz.y0)*sy-4)}
-  if(f.pos){g.lineWidth=3;g.strokeStyle="#4ee6ff";g.beginPath();g.arc(X(f.pos[0]),Y(f.pos[1]),14,0,7);g.stroke()}
+  const hz=d.zones.find(z=>z.id.toUpperCase()===zid),[act,amax,athr]=zActive(f,d);
+  if(act&&hz&&f.p>=.35){g.lineWidth=4;g.strokeStyle=`rgba(124,255,107,${Math.min(1,.35+f.p)})`;g.strokeRect(X(hz.x0)+2,Y(hz.y1)+2,(hz.x1-hz.x0)*sx-4,(hz.y1-hz.y0)*sy-4)}
+  if(act&&f.pos){g.lineWidth=3;g.strokeStyle="#4ee6ff";g.beginPath();g.arc(X(f.pos[0]),Y(f.pos[1]),14,0,7);g.stroke()}
   for(const n of d.nodes){const x=X(n.x),y=Y(n.y);g.fillStyle=n.role==="sta"?"#ffb020":"#4aa8ff";g.beginPath();
     if(n.role==="sta"){g.moveTo(x,y-9);g.lineTo(x+9,y+7);g.lineTo(x-9,y+7)}else g.rect(x-7,y-7,14,14);g.fill();
     g.fillStyle="#fff";g.font="700 12px system-ui";g.textAlign=x>W/2?"right":"left";g.fillText(n.id,x+(x>W/2?-12:12),y+(y<20?16:-8));g.textAlign="left"}
-  const cal=!!f.kalibracja;$("zcal").hidden=!cal;
-  const st=$("zstat");st.textContent=(cal?"kalibracja (pusta sala) · ":"")+(f.status||"")+(f.truth?`   ·   prawda: ${f.truth.toUpperCase()}`:"");
+  const st=$("zstat");
+  if(!act){st.textContent=`Mapa stref: brak aktywności w obszarze (poniżej progu: ${amax.toFixed(1)} < ${athr.toFixed(1)})`;
+    st.style.color="var(--mute)";$("zbars").innerHTML="";return}
+  st.textContent="Mapa stref: "+(f.status||"");
   st.style.color=(f.status||"").startsWith("ALARM")?"var(--alarm)":f.status==="Pusto"?"var(--ok)":"var(--warn)";
   $("zbars").innerHTML=Object.entries(f.all||{}).sort((a,b)=>b[1]-a[1]).slice(0,4).map(([k,p])=>`<div class="zbar"><span>${esc(k.toUpperCase())}</span><div class="track"><i style="width:${100*p}%"></i></div><span class="mute">${Math.round(100*p)}%</span></div>`).join("");
-  $("ztime").textContent=`${fmtT(t)} / ${fmtT(end)} · ${esc(d.zrodlo||"")}`;
 }
+requestAnimationFrame(zTick);
 $("zopen").onclick=()=>openZone();
+$("showbtn").onclick=()=>{openModal("mapa_stref");openZone()};
+$("t-mapa_stref").addEventListener("click",e=>{if(P&&P.mapa&&P.mapa.aktywny&&!e.target.closest("button")){e.stopPropagation();openModal("mapa_stref");openZone()}},true);
 $("zback").onclick=()=>{showLive();attach();render(state)};
-$("zplay").onclick=()=>Z.playing?(Z.pos=Z.doc&&Z.doc.video?$("zvid").currentTime:Z.pos,zPause()):zPlay();
-$("zsel").onchange=e=>zLoad(e.target.value);
-let rec=null;
-$("recbtn").onclick=async()=>{
-  if(rec)return stopRec();
-  if(!stream){$("recinfo").textContent="Najpierw włącz kamerę (przycisk po prawej).";return}
-  if(!window.MediaRecorder){$("recinfo").textContent="Ta przeglądarka nie umie nagrywać wideo.";return}
-  const r=await (await fetch("/api/nagrywanie/start?calib=10",{method:"POST"})).json();
-  const type=["video/webm;codecs=vp9","video/webm;codecs=vp8","video/webm"].find(t=>MediaRecorder.isTypeSupported(t));
-  const mr=new MediaRecorder(stream,type?{mimeType:type}:undefined),chunks=[];
-  mr.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};mr.start(1000);
-  rec={name:r.nazwa,mr,chunks};$("recbtn").textContent="Zakończ nagranie";$("recbtn").classList.add("rec");
-  $("recinfo").textContent="Przez pierwsze 10 s sala musi być pusta (kalibracja mapy).";
-};
-async function stopRec(){
-  const {name,mr,chunks}=rec;rec=null;$("recbtn").textContent="Nagraj zdarzenie (kamera + CSI)";$("recbtn").classList.remove("rec");
-  await new Promise(res=>{mr.onstop=res;mr.stop()});
-  $("recinfo").textContent="Wysyłam nagranie i przeliczam mapę stref…";
-  await fetch(`/api/nagrywanie/stop?nazwa=${encodeURIComponent(name)}`,{method:"POST",body:new Blob(chunks,{type:"video/webm"})});
-  for(let k=0;k<90;k++){
-    await new Promise(r=>setTimeout(r,2000));
-    const ev=await (await fetch("/api/zdarzenia",{cache:"no-store"})).json(),e=ev.find(x=>x.nazwa===name);
-    if(e&&e.gotowe){$("recinfo").textContent="Gotowe: "+name;return openZone(name)}
-    if(e&&String(e.stan).startsWith("błąd")){$("recinfo").textContent=e.stan;return}
-  }
-  $("recinfo").textContent="Przeliczanie trwa zbyt długo – sprawdź terminal.";
-}
 async function poll(){
   try{const r=await fetch("/api/stan",{cache:"no-store"});render(await r.json());$("conn").textContent="połączono";$("conn").className="pill live"}
   catch(e){$("conn").textContent="brak połączenia z programem";$("conn").className="pill off"}
@@ -405,7 +491,7 @@ async function poll(){
 poll();
 const h=location.hash.match(/^#kamera=(\w+)/);if(h&&ORDER.includes(h[1]))openModal(h[1]);
 if(location.hash.includes("autokamera"))$("cam").click();
-const hz=location.hash.match(/^#strefy=([\w.-]*)(?:&t=(\d+))?/);if(hz){openModal("mapa_stref");openZone(hz[1]||undefined,+hz[2]||0)}
+if(/pokaz|strefy/.test(location.hash)){openModal("mapa_stref");openZone()}
 }
 </script>
 </body>

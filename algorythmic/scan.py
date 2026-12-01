@@ -271,6 +271,8 @@ def main():
                     help="panel alarmowy w przeglądarce (domyślnie port 8000)")
     ap.add_argument("--bez-przegladarki", action="store_true", help="panel: nie otwieraj przeglądarki")
     ap.add_argument("--godziny-zamkniecia", default="", metavar="22:00-06:00,...", help="panel: godziny zamknięcia strefy")
+    from panel import add_show_args
+    add_show_args(ap)
     args = ap.parse_args()
 
     calib = args.calib_s if args.calib_s is not None else (0.0 if args.baseline else 20.0)
@@ -283,10 +285,11 @@ def main():
     src = UdpSource(parse_ports(None, args.udp_port))      # nasłuch przed startem nadawcy
     printer = RT.Printer(quiet=True)
     panel = None
-    if args.panel:
+    from panel import shows_from_args
+    if args.panel or shows_from_args(args):
         from panel import Panel
-        panel = Panel(args.panel, closed_hours=[h for h in args.godziny_zamkniecia.split(",") if h],
-                      open_browser=not args.bez_przegladarki)
+        panel = Panel(args.panel or 8000, closed_hours=[h for h in args.godziny_zamkniecia.split(",") if h],
+                      open_browser=not args.bez_przegladarki, shows=shows_from_args(args))
         print(panel.describe(), flush=True)
     dash = Dashboard(calib, report_path, panel)
 
