@@ -1,248 +1,188 @@
 #!/usr/bin/env python3
-"""Flagi CSI w czasie rzeczywistym (z płytek) albo w symulowanym czasie rzeczywistym (z nagrań).
+"""Flagi CSI w czasie rzeczywistym (z płytek ESP32) albo z zadanego pliku.
 
-  # odtwarzanie: wszystkie nagrania z katalogów, chronologicznie, sklejone w jeden strumień
-  .venv/bin/python realtime.py replay ../esp_workshop/data/20261201_1318 ../esp_workshop/data/20261201_1341
-  .venv/bin/python realtime.py replay ../esp_workshop/data/sala1 --speed 0      # najszybciej jak się da
-  .venv/bin/python realtime.py replay data.csv --speed 2 --changes-only
-
-  # na żywo: odbiorniki na USB (porty wykrywane same albo --rx RX1=PORT)
+  # na żywo: kalibracja pustej sali (domyślnie 20 s), potem wykrywanie; Ctrl+C kończy
   .venv/bin/python realtime.py live
-  .venv/bin/python realtime.py live --rx RX1=/dev/ttyUSB0 --rx RX2=/dev/ttyUSB1 -b 921600
+  .venv/bin/python realtime.py live --rx RX1=/dev/ttyUSB0 --rx RX2=/dev/ttyUSB1 --calib-s 30
+  .venv/bin/python realtime.py live --baseline state/baseline.json        # bez ponownej kalibracji
 
-Historia (podstawa) = ostatnie 5 minut, zapisywana do --state (w trybie live domyślnie state/live_state.json).
-Bez historii podstawa buduje się na bieżąco z dotychczasowych chwil (tryb "tło startowe").
+  # z pliku jako strumień (1 = tempo rzeczywiste, 0 = bez czekania)
+  .venv/bin/python realtime.py replay nagranie.csv --speed 0 --changes-only
+
+  # raport zmian flag z pliku -> output/<nazwa>_raport.txt
+  .venv/bin/python realtime.py report nagranie.csv --calib-s 20
 """
 import argparse
 import json
 import os
 import signal as sig
 import sys
-from collections import Counter, defaultdict
+from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import flags as FL  # noqa: E402
 import rt_engine as E  # noqa: E402
 from rt_sources import ReplaySource, SerialSource  # noqa: E402
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 TTY = sys.stdout.isatty()
 B, G, Y, R, D, N = ("\033[1m", "\033[32m", "\033[33m", "\033[31m", "\033[2m", "\033[0m") if TTY else ("",) * 6
-SHORT = {"nikogo_nie_ma": "NIKOGO", "ktos_jest": "KTOŚ_JEST", "wiecej_niz_jedna_osoba": ">1_OSOBA",
-         "ktos_idzie": "IDZIE", "idzie_wiecej_niz_jedna": ">1_IDZIE", "wzmozony_ruch": "WZMOŻONY_RUCH",
-         "weszla_jedna_osoba": "WESZŁA_1", "weszlo_wiecej_niz_jedna": "WESZŁO_>1"}
+STATE_FLAGS = ["nikogo_nie_ma", "ktos_jest", "wiecej_niz_jedna_osoba", "ktos_idzie", "idzie_wiecej_niz_jedna",
+               "wzmozony_ruch"]
+NAMES = {"nikogo_nie_ma": "nikogo nie ma", "ktos_jest": "ktoś jest", "wiecej_niz_jedna_osoba": "więcej niż jedna osoba",
+         "ktos_idzie": "ktoś idzie", "idzie_wiecej_niz_jedna": "idzie więcej niż jedna osoba",
+         "wzmozony_ruch": "wzmożony ruch", "weszla_jedna_osoba": "weszła jedna osoba",
+         "weszlo_wiecej_niz_jedna": "weszło więcej niż jedna osoba", "wszyscy_wyszli": "wszyscy wyszli",
+         "ruch_po_bezruchu": "ruch po bezruchu – ktoś wstał, wszedł albo wyszedł"}
+WARMUP = ("identyfikacja łączy", "kalibracja")
 
 
-def fmt(out, truth=None):
-    on = [k for k in E.FLAG_NAMES if out["flags"].get(k)]
-    flags = " ".join((G if k == "nikogo_nie_ma" else Y if k in ("wzmozony_ruch",) or k.startswith("weszl") else B)
-                     + SHORT[k] + N for k in on) or "–"
-    mode = f"{D}[{out.get('mode')}{'' if out.get('ref_s') is None else ' ' + str(out['ref_s']) + 's'}]{N}"
-    an = f" | {R}⚠ " + "; ".join(out["anomalies"]) + N if out["anomalies"] else ""
-    tr = f" {D}(prawda: {truth}){N}" if truth else ""
-    return f"{out['time']} {mode} {flags}{an}{tr}"
+def clock(t):
+    return E.datetime.fromtimestamp(t).strftime("%H:%M:%S")
 
 
-def signature(out):
-    return (tuple(k for k in E.FLAG_NAMES if out["flags"].get(k)), tuple(sorted(a.split(" (")[0][:40] for a in out["anomalies"])),
-            out.get("mode"))
+def elapsed(t, t0):
+    d = max(0, int(round(t - t0)))
+    return f"{d // 3600:d}:{d % 3600 // 60:02d}:{d % 60:02d}" if d >= 3600 else f"{d // 60:02d}:{d % 60:02d}"
 
 
-def run(source, eng, args, truth_of=None):
-    log = open(args.log, "a") if args.log else None
-    stats = defaultdict(lambda: {"n": 0, "flags": Counter(), "events": [],
-                                 "anomalies": Counter()})
-    next_hop, last_sig, current = None, None, None
+class Printer:
+    """Wypisuje na konsolę co sekundę (albo tylko zmiany) i zbiera wpisy raportu zmian flag."""
+
+    def __init__(self, changes_only=False, quiet=False, log=None):
+        self.changes_only, self.quiet = changes_only, quiet
+        self.log = open(log, "a") if log else None
+        self.t0, self.prev, self.lines, self.dur = None, {}, [], Counter()
+
+    def line(self, t, text):
+        self.lines.append(f"{clock(t)}  czas {elapsed(t, self.t0)}  {text}")
+        if self.quiet:
+            return
+        print(f"{clock(t)}  {text}", flush=True)
+
+    def __call__(self, out):
+        t = out["t"]
+        self.t0 = t if self.t0 is None else self.t0
+        if self.log:
+            self.log.write(json.dumps(out, ensure_ascii=False, default=str) + "\n")
+        mode = out.get("mode") or ""
+        if mode.split(",")[0] != self.prev.get("mode"):
+            self.line(t, f"{D}podstawa: {mode}{N}")
+            self.prev["mode"] = mode.split(",")[0]
+        if mode.startswith(WARMUP):
+            if not self.changes_only and not self.quiet and mode.startswith("kalibracja pustej"):
+                print(f"{D}{clock(t)}  {mode}{N}", flush=True)
+            return
+        flags = tuple(k for k in STATE_FLAGS if out["flags"].get(k))
+        anoms = tuple(out.get("anomaly_keys", []))
+        for ev in out["events"]:
+            self.line(t, f"{Y}{B}zdarzenie: {NAMES.get(ev['event'], ev['event'])}{N}"
+                         f"{' (korekta)' if ev.get('update') else ''} (ruch od {clock(ev['t'])})")
+        changed = flags != self.prev.get("flags")
+        if changed:
+            self.lines.append(f"{clock(t)}  czas {elapsed(t, self.t0)}  zmieniły się flagi na: "
+                              + ", ".join(NAMES[k] for k in flags))
+        if anoms != self.prev.get("anoms"):
+            self.lines.append(f"{clock(t)}  czas {elapsed(t, self.t0)}  anomalie: "
+                              + ("; ".join(out["anomalies"]) or "brak"))
+        if not self.quiet and (changed or anoms != self.prev.get("anoms") or not self.changes_only):
+            txt = " ".join((G if k == "nikogo_nie_ma" else Y if k == "wzmozony_ruch" else B) + NAMES[k].upper() + N
+                           for k in flags) or "–"
+            an = f" | {R}⚠ " + "; ".join(out["anomalies"]) + N if out["anomalies"] else ""
+            print(f"{clock(t)}  {txt}{an}", flush=True)
+        self.prev.update(flags=flags, anoms=anoms)
+        for k in flags:
+            self.dur[k] += E.HOP_S
+        self.dur["_decided"] += E.HOP_S
+
+    def close(self):
+        if self.log:
+            self.log.close()
+
+
+def run(source, eng, printer):
+    """Główna pętla: pakiety -> silnik, co HOP_S decyzja. Ctrl+C kończy i zapisuje historię."""
     stop = {"flag": False}
     sig.signal(sig.SIGINT, lambda *_: stop.update(flag=True))
+    next_hop = None
     try:
-        for t, pkt, name in source:
+        for t, pkt, _ in source:
             if stop["flag"]:
                 break
-            if next_hop is None:
-                next_hop = t + E.HOP_S
+            next_hop = t + E.HOP_S if next_hop is None else next_hop
             while t >= next_hop:
-                out = eng.step(next_hop)
-                truth = truth_of(next_hop - E.DOP_LAG_S - 0.5) if truth_of else None
-                for ev in out["events"]:
-                    when = E.datetime.fromtimestamp(ev["t"]).strftime("%H:%M:%S.%f")[:-5]
-                    print(f"{out['time']} {Y}{B}ZDARZENIE{N} {ev['event']}{' (korekta)' if ev.get('update') else ''} "
-                          f"– ruch od {when}, energia {ev['energy_after']}×, skoki kanału {len(ev['doors'])}"
-                          + (", wcześniej pusto" if ev.get("from_empty") else ""))
-                s = signature(out)
-                if not args.changes_only or s != last_sig or out.get("mode_changed"):
-                    print(fmt(out, truth), flush=True)
-                last_sig = s
-                if log:
-                    log.write(json.dumps({**out, "truth": truth}, ensure_ascii=False, default=str) + "\n")
-                if truth and out.get("mode") in ("kalibracja", "identyfikacja łączy"):
-                    stats[truth]["calib"] = stats[truth].get("calib", 0) + 1
-                elif truth:
-                    st = stats[truth]
-                    st["n"] += 1
-                    st["flags"].update(k for k, v in out["flags"].items() if v)
-                    st["events"] += [e["event"] for e in out["events"]]
-                    st["anomalies"].update(a.split(" (")[0][:60] for a in out["anomalies"])
+                printer(eng.step(next_hop))
                 next_hop += E.HOP_S
             if pkt is not None:
                 eng.ingest(pkt)
-                current = name
     finally:
         eng.save_state()
-        if log:
-            log.close()
-    return stats
+        printer.close()
 
 
-def summary(stats, order):
-    print(f"\n{B}Podsumowanie odtwarzania{N} (udział sekund z flagą; oczekiwane wg etykiety folderu: ✓ zgodne, ✗ niezgodne)\n")
-    cols = ["ktos_jest", "wiecej_niz_jedna_osoba", "ktos_idzie", "idzie_wiecej_niz_jedna", "wzmozony_ruch"]
-    print(f"{'nagranie':28s} {'s':>4s} " + " ".join(f"{SHORT[c]:>14s}" for c in cols) + "  zdarzenia")
-    for name in order:
-        st = stats.get(name)
-        if not st:
-            continue
-        if not st["n"]:
-            print(f"{name:28s} {st.get('calib', 0):4d}  (całe w kalibracji – brak jeszcze podstawy)")
-            continue
-        lab = name.split("/")[-1].split("#")[0]
-        exp = FL.EXPECTED.get(lab, {"ktos_jest": 1, "wiecej_niz_jedna_osoba": 0, "ktos_idzie": 0,
-                                   "idzie_wiecej_niz_jedna": 0})   # strefy (a1, b2, ...): 1 osoba stoi
-        cells = []
-        for c in cols:
-            share = st["flags"][c] / st["n"]
-            mark = ""
-            if c in exp:
-                mark = "✓" if (share >= 0.5) == bool(exp[c]) else "✗"
-            cells.append(f"{100 * share:12.0f}%{mark or ' '}")
-        ev = ", ".join(st["events"]) or "–"
-        print(f"{name:28s} {st['n']:4d} " + " ".join(cells) + f"  {ev}")
-
-
-NAMES_PL = {"nikogo_nie_ma": "nikogo nie ma", "ktos_jest": "ktoś jest", "wiecej_niz_jedna_osoba": "więcej niż jedna osoba",
-            "ktos_idzie": "ktoś idzie", "idzie_wiecej_niz_jedna": "idzie więcej niż jedna osoba",
-            "wzmozony_ruch": "wzmożony ruch", "weszla_jedna_osoba": "weszła jedna osoba",
-            "weszlo_wiecej_niz_jedna": "weszło więcej niż jedna osoba"}
-STATE_FLAGS = ["nikogo_nie_ma", "ktos_jest", "wiecej_niz_jedna_osoba", "ktos_idzie", "idzie_wiecej_niz_jedna",
-               "wzmozony_ruch"]
-
-
-def make_report(paths, out_path, args):
-    """Raport zmian flag: 'godzina  czas mm:ss  zmieniły się flagi na: …' (tylko potwierdzone zmiany)."""
-    src = ReplaySource(paths, speed=0, order="time", keep_gaps=True)
-    eng = E.Engine(sta_mac=args.sta_mac, state_path=args.state, hist_s=args.history, log=lambda s: None)
-    t_first = src.timeline[0][0]
-    clock = lambda t: E.datetime.fromtimestamp(t).strftime("%H:%M:%S")  # noqa: E731
-
-    def el(t):
-        d = max(0, int(round(t - t_first)))
-        return f"{d // 3600:d}:{d % 3600 // 60:02d}:{d % 60:02d}" if d >= 3600 else f"{d // 60:02d}:{d % 60:02d}"
-
-    lines, prev_flags, prev_anoms, prev_mode = [], None, None, None
-    dur = Counter()
-    last_t = None
-    next_hop = None
-    for t, pkt, _ in src:
-        if next_hop is None:
-            next_hop = t + E.HOP_S
-        while t >= next_hop:
-            out = eng.step(next_hop)
-            mode = out.get("mode")
-            if mode != prev_mode:
-                lines.append(f"{clock(next_hop)}  czas {el(next_hop)}  podstawa: {mode}")
-                prev_mode = mode
-            if mode not in ("kalibracja", "identyfikacja łączy"):
-                flags = tuple(k for k in STATE_FLAGS if out["flags"].get(k))
-                anoms = tuple(out.get("anomaly_keys", []))
-                for ev in out["events"]:
-                    lines.append(f"{clock(next_hop)}  czas {el(next_hop)}  zdarzenie: "
-                                 f"{NAMES_PL[ev['event']]}{' (korekta)' if ev.get('update') else ''} "
-                                 f"(ruch od {clock(ev['t'])})")
-                if flags != prev_flags:
-                    lines.append(f"{clock(next_hop)}  czas {el(next_hop)}  zmieniły się flagi na: "
-                                 + ", ".join(NAMES_PL[k] for k in flags))
-                    prev_flags = flags
-                if anoms != prev_anoms:
-                    txt = "; ".join(out["anomalies"]) if out["anomalies"] else "brak"
-                    lines.append(f"{clock(next_hop)}  czas {el(next_hop)}  anomalie: {txt}")
-                    prev_anoms = anoms
-                for k in flags:
-                    dur[k] += E.HOP_S
-                dur["_decided"] += E.HOP_S
-            last_t = next_hop
-            next_hop += E.HOP_S
-        if pkt is not None:
-            eng.ingest(pkt)
-
-    total = dur.pop("_decided", 0)
-    head = [f"Raport flag CSI – {', '.join(os.path.relpath(f, ROOT) for r in src.recs for f in r['files'])}",
-            f"Początek {E.datetime.fromtimestamp(t_first).strftime('%Y-%m-%d %H:%M:%S')}, długość {el(last_t)}, "
-            f"łącza: {', '.join(l.name for l in eng.links.values())} (główne {eng.primary})",
-            "Potwierdzanie (kolejne sekundy włącz/wyłącz): " + ", ".join(
-                f"{k} {v['on']}/{v['off']}" for k, v in E.DEBOUNCE.items()),
-            "Flaga zmienia się dopiero, gdy surowy wynik utrzyma się przez tyle kolejnych sekund; "
-            "decyzje mają ok. 1–2 s opóźnienia (Doppler).", ""]
+def write_report(path, printer, eng, sources):
+    total = printer.dur.pop("_decided", 0)
+    head = [f"Raport flag CSI – {', '.join(sources)}",
+            f"Łącza: {', '.join(l.name for l in eng.links.values())} (główne {eng.primary})",
+            "Potwierdzanie (kolejne sekundy włącz/wyłącz): " + ", ".join(f"{k} {v['on']}/{v['off']}" for k, v in E.DEBOUNCE.items()),
+            "Flaga zmienia się, gdy surowy wynik utrzyma się przez tyle kolejnych sekund; do tego ok. 1–2 s opóźnienia detekcji ruchu.", ""]
     tail = ["", f"Podsumowanie (z {total:.0f} s z decyzją):"] + [
-        f"  {NAMES_PL[k]:32s} {dur[k]:6.0f} s  ({100 * dur[k] / max(total, 1):.0f}%)" for k in STATE_FLAGS]
-    with open(out_path, "w") as fh:
-        fh.write("\n".join(head + lines + tail) + "\n")
-    return out_path, len(lines)
+        f"  {NAMES[k]:32s} {printer.dur[k]:6.0f} s  ({100 * printer.dur[k] / max(total, 1):.0f}%)" for k in STATE_FLAGS]
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w") as fh:
+        fh.write("\n".join(head + [l.replace(B, "").replace(Y, "").replace(D, "").replace(N, "") for l in printer.lines] + tail) + "\n")
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="mode", required=True)
-    rp = sub.add_parser("replay", help="symulowany czas rzeczywisty z nagrań")
-    rp.add_argument("paths", nargs="+", help="katalogi sesji/aktywności albo pliki CSV")
-    rp.add_argument("--speed", type=float, default=1.0, help="1 = czas rzeczywisty, 2 = 2× szybciej, 0 = bez czekania")
-    rp.add_argument("--order", choices=["time", "given"], default="time")
-    rp.add_argument("--keep-gaps", action="store_true", help="zachowaj prawdziwe przerwy między nagraniami")
-    rp.add_argument("--state", default=None, help="plik historii (domyślnie brak – start od zera)")
-    rp.add_argument("--no-truth", action="store_true", help="nie pokazuj etykiety nagrania")
-    rr = sub.add_parser("report", help="raport zmian flag z nagrania (plik tekstowy)")
-    rr.add_argument("paths", nargs="+")
-    rr.add_argument("--out", help="plik wynikowy (domyślnie output/realtime/<nazwa>_raport.txt)")
-    rr.add_argument("--state", default=None)
-    lp = sub.add_parser("live", help="czas rzeczywisty z odbiorników USB")
-    lp.add_argument("--rx", action="append", default=[], metavar="RX1=PORT")
+    lp = sub.add_parser("live", help="na żywo z odbiorników USB")
+    lp.add_argument("--rx", action="append", default=[], metavar="RX1=PORT", help="port odbiornika (domyślnie wykrywane)")
     lp.add_argument("-b", "--baud", type=int, default=921600)
-    lp.add_argument("--state", default=os.path.join(ROOT, "state", "live_state.json"))
-    for p in (rp, lp, rr):
-        p.add_argument("--changes-only", action="store_true", help="wypisuj tylko zmiany flag i zdarzenia")
-        p.add_argument("--log", help="dopisuj pełne wyniki (JSONL) do pliku")
+    rp = sub.add_parser("replay", help="plik odtwarzany jak strumień na żywo")
+    rp.add_argument("paths", nargs="+", help="pliki CSV albo katalogi z nagraniami")
+    rp.add_argument("--speed", type=float, default=1.0, help="1 = tempo rzeczywiste, 0 = bez czekania")
+    rr = sub.add_parser("report", help="raport zmian flag z pliku")
+    rr.add_argument("paths", nargs="+")
+    rr.add_argument("--out", help="plik wynikowy (domyślnie output/<nazwa>_raport.txt)")
+    for p, calib, state, save in ((lp, 20.0, os.path.join(ROOT, "state", "live_state.json"), os.path.join(ROOT, "state", "baseline.json")),
+                                  (rp, 0.0, None, None), (rr, 0.0, None, None)):
+        p.add_argument("--calib-s", type=float, default=None,
+                       help=f"kalibracja: przez tyle sekund od startu sala jest pusta (domyślnie {calib:.0f}, "
+                            f"a z --baseline 0; 0 = bez kalibracji)")
+        p.set_defaults(calib_default=calib)
+        p.add_argument("--baseline", help="wczytaj zapisaną kalibrację pustej sali zamiast kalibrować")
+        p.add_argument("--save-baseline", default=save, help="gdzie zapisać kalibrację")
+        p.add_argument("--state", default=state, help="plik historii ostatnich 5 min (przetrwa restart)")
+        p.add_argument("--history", type=float, default=E.HIST_S, help="długość historii [s]")
         p.add_argument("--sta-mac", help="MAC nadajnika (domyślnie wykrywany)")
-        p.add_argument("--history", type=float, default=E.HIST_S, help="długość historii [s] (domyślnie 300)")
+        p.add_argument("--changes-only", action="store_true", help="wypisuj tylko zmiany")
+        p.add_argument("--log", help="dopisuj pełne wyniki co sekundę (JSONL)")
     args = ap.parse_args()
 
-    eng = E.Engine(sta_mac=args.sta_mac, state_path=args.state, hist_s=args.history,
-                   log=lambda s: print(f"{D}{s}{N}", flush=True))
-    if args.mode == "report":
-        name = os.path.splitext(os.path.basename(args.paths[0].rstrip("/")))[0]
-        out = args.out or os.path.join(ROOT, "output", "realtime", f"{name}_raport.txt")
-        os.makedirs(os.path.dirname(out), exist_ok=True)
-        path, n = make_report(args.paths, out, args)
-        print(f"Zapisano {path} ({n} wpisów)")
-        return
-    if args.mode == "replay":
-        src = ReplaySource(args.paths, speed=args.speed, order=args.order, keep_gaps=args.keep_gaps)
-        print(f"{D}# odtwarzanie: {src.describe()}, prędkość {'max' if args.speed == 0 else f'{args.speed}×'}{N}")
-        for t0, t1, name in src.timeline:
-            print(f"{D}#   {E.datetime.fromtimestamp(t0).strftime('%H:%M:%S')}–"
-                  f"{E.datetime.fromtimestamp(t1).strftime('%H:%M:%S')}  {name}{N}")
-        def truth_of(t):
-            for t0, t1, name in src.timeline:
-                if t0 - 0.5 <= t <= t1 + 0.5:
-                    return name
-            return None
-        stats = run(src, eng, args, truth_of=None if args.no_truth else truth_of)
-        if not args.no_truth:
-            summary(stats, [n for _, _, n in src.timeline])
+    calib = args.calib_s if args.calib_s is not None else (0.0 if args.baseline else args.calib_default)
+    say = lambda s: print(f"{D}{s}{N}", flush=True)  # noqa: E731
+    eng = E.Engine(sta_mac=args.sta_mac, state_path=args.state, hist_s=args.history, log=say,
+                   baseline_path=args.baseline, calib_s=calib, baseline_out=args.save_baseline if calib else None)
+
+    if args.mode == "live":
+        src = SerialSource(dict(x.split("=", 1) for x in args.rx), args.baud)
+        say(f"# na żywo: {src.describe()}; Ctrl+C kończy")
+        if calib:
+            print(f"{Y}{B}KALIBRACJA: sala musi być pusta przez pierwsze {calib:.0f} s (liczone od rozpoznania łączy).{N}", flush=True)
+        run(src, eng, Printer(args.changes_only, log=args.log))
+        say(f"# historia zapisana w {args.state}")
+    elif args.mode == "replay":
+        src = ReplaySource(args.paths, speed=args.speed)
+        say(f"# odtwarzanie: {src.describe()}, tempo {'max' if args.speed == 0 else f'{args.speed}×'}")
+        run(src, eng, Printer(args.changes_only, log=args.log))
     else:
-        pm = dict(x.split("=", 1) for x in args.rx)
-        src = SerialSource(pm, args.baud)
-        print(f"{D}# na żywo: {src.describe()}; historia: {args.state}; Ctrl+C kończy{N}")
-        run(src, eng, args)
-        print(f"{D}# historia zapisana w {args.state}{N}")
+        src = ReplaySource(args.paths, speed=0, keep_gaps=True)
+        pr = Printer(quiet=True, log=args.log)
+        run(src, eng, pr)
+        name = os.path.splitext(os.path.basename(args.paths[0].rstrip("/")))[0]
+        out = args.out or os.path.join(ROOT, "output", f"{name}_raport.txt")
+        write_report(out, pr, eng, [os.path.relpath(f, ROOT) for r in src.recs for f in r["files"]])
+        print(f"Zapisano {out} ({len(pr.lines)} wpisów)")
 
 
 if __name__ == "__main__":

@@ -24,8 +24,19 @@ import numpy as np
 from scipy import signal
 
 import dsp
-import flags as FL
-from csi_io import LAMBDA
+
+LAMBDA = 299_792_458 / 2.472e9   # długość fali dla kanału 13 [m]; dla kanału 8 (2.447 GHz) różnica ~1%
+
+# progi decyzji (względem podstawy "pusty pokój"); dobrane na nagraniach z etykietami, opis w README
+T_PRESENCE_DEV = 6.0      # zmiana profilu statycznego / szum podstawy        -> ktoś jest
+T_PRESENCE_ENERGY = 1.6   # energia ruchu (Doppler) / podstawa                -> ktoś jest
+T_PRESENCE_ACTIVE = 0.15  # udział aktywnych ramek Dopplera                   -> ktoś jest
+T_ACTIVE_E = 4.0          # ramka aktywna, gdy energia > 4 × podstawa
+T_MOVING_ACTIVE = 0.30    # udział aktywnych ramek                            -> ktoś idzie
+T_MULTI_ENERGY = 5.2      # mediana energii / podstawa (1 osoba w ruchu: 2–5×) -> więcej niż jedna osoba
+ENTRY_QUIET_S = 1.5       # wejście: cisza przed ruchem
+ENTRY_ACTIVE_S = 3.0      # wejście: ruch po ciszy
+BIN_S = 0.5               # rozdzielczość osi czasu przy wykrywaniu wejść
 
 HIST_S = 300.0          # długość historii
 HOP_S = 1.0             # co ile sekund decyzja
@@ -40,16 +51,15 @@ WIN_MOVE_S = 4.0
 WIN_MULTI_S = 6.0
 EVENT_HOLD_S = 5.0      # jak długo flaga wejścia jest widoczna po zdarzeniu
 REANCHOR_S = 180.0
-T_WZM_ENERGY = 8.0      # wzmożony ruch: energia Dopplera / podstawa
+T_WZM_ENERGY = 10.0     # wzmożony ruch: energia Dopplera / podstawa (dobrane na nagraniach 1605 i dlugie2)
 T_WZM_SPEED = 1.8       # ... albo prędkość zmiany ścieżki p90 [m/s]
 T_WZM_REL = 2.5         # ... albo energia > 2.5 × typowy ruch z ostatnich 5 minut
-T_PRES_ENERGY_RT = FL.T_PRESENCE_ENERGY  # obecność z samej energii ruchu (1.6×, jak w flags.py)
 T_DOOR = 10.0           # zmiana skokowa kanału: > 10 × p99 podstawy
 VALID_IDX = {0: np.r_[38:64, 2:27], 1: np.r_[6:32, 33:59], 2: np.r_[6:32, 33:59]}
 # Potwierdzanie: stan flagi zmienia się dopiero, gdy surowy wynik utrzyma się przez N kolejnych decyzji (sekund).
-# Wartości domyślne nadpisuje plik debounce.json (tworzy go calibrate_debounce.py na podstawie nagrań z etykietami).
-DEBOUNCE = {"obecnosc": {"on": 2, "off": 3}, "ruch": {"on": 2, "off": 2},
-            "wiele_osob": {"on": 2, "off": 2}, "wzmozony": {"on": 2, "off": 2}, "anomalia": {"on": 3, "off": 3}}
+# Wartości (opis pochodzenia) są w debounce.json; poniżej zapas na wypadek braku pliku.
+DEBOUNCE = {"obecnosc": {"on": 2, "off": 6}, "ruch": {"on": 2, "off": 2},
+            "wiele_osob": {"on": 3, "off": 10}, "wzmozony": {"on": 4, "off": 2}, "anomalia": {"on": 3, "off": 6}}
 ANOM_IMMEDIATE = ("skok_kanalu", "zmiana_otoczenia", "brak_pakietow")   # zdarzenia jednorazowe / już mierzone czasem
 _DEB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "debounce.json")
 if os.path.exists(_DEB_PATH):
@@ -58,6 +68,39 @@ if os.path.exists(_DEB_PATH):
             DEBOUNCE.update({k: v for k, v in json.load(_fh).get("debounce", {}).items() if k in DEBOUNCE})
     except (OSError, ValueError):
         pass
+
+
+def detect_entry(timeline, t_bins, d_t, d_E, e_med, door_events):
+    """Wejście = co najmniej ENTRY_QUIET_S ciszy, potem (opcjonalnie krótkie epizody) ruch trwający co najmniej
+    ENTRY_ACTIVE_S. Więcej niż jedna osoba, gdy energia ruchu po wejściu ≥ T_MULTI_ENERGY albo ≥ 2 skoki kanału."""
+    v = np.asarray(timeline)
+    act = v >= 0.5
+    for i in range(1, len(act) - 1):
+        if not act[i] and act[i - 1] and act[i + 1]:
+            act[i] = True
+    quiet = v < T_PRESENCE_ACTIVE
+    entries, i, n = [], 0, len(v)
+    while i < n:
+        if not quiet[i]:
+            i += 1
+            continue
+        q0 = i
+        while i < n and quiet[i]:
+            i += 1
+        q1 = i
+        while i < n and not quiet[i] and not act[i]:
+            i += 1
+        a0 = i
+        while i < n and act[i]:
+            i += 1
+        if (q1 - q0) * BIN_S >= ENTRY_QUIET_S and (i - a0) * BIN_S >= ENTRY_ACTIVE_S:
+            t0, t1 = t_bins[q1], t_bins[i - 1] + BIN_S
+            m = (d_t >= t0) & (d_t <= t1)
+            er = float(np.median(d_E[m]) / e_med)
+            doors = [x for x in door_events if t0 <= x <= t1 + 0.5]
+            entries.append({"t_start": round(float(t0), 2), "energy_after": round(er, 2), "door_events": doors,
+                            "multi": bool(er >= T_MULTI_ENERGY or len(doors) >= 2)})
+    return entries
 
 
 class Debounce:
@@ -114,9 +157,15 @@ def _f(x, nd=3):
 
 
 class Engine:
-    def __init__(self, sta_mac=None, state_path=None, hist_s=HIST_S, log=print):
+    def __init__(self, sta_mac=None, state_path=None, hist_s=HIST_S, log=print, baseline_path=None,
+                 calib_s=0.0, baseline_out=None):
         self.sta_mac = sta_mac.upper() if sta_mac else None
         self.state_path, self.hist_s, self.log = state_path, hist_s, log
+        self.baseline, self._baseline_raw = None, None
+        self.calib_s, self.baseline_out, self.calib_end, self.calib_done = calib_s, baseline_out, None, False
+        if baseline_path:
+            with open(baseline_path) as fh:
+                self._baseline_raw = json.load(fh)
         self.counts = Counter()
         self.links, self.locked, self.pending = {}, False, []
         self.primary = None
@@ -126,6 +175,7 @@ class Engine:
         self.deb = {k: Debounce(v["on"], v["off"]) for k, v in DEBOUNCE.items() if k != "anomalia"}
         self.anom_count, self.anom_active, self.anom_miss = Counter(), {}, {}
         self.present = False
+        self.was_present = False
         self.empty_streak = 0
         self.entries, self.doors = [], []
         self.foreign = deque()
@@ -192,6 +242,7 @@ class Engine:
             self._route(p)
         self.pending = []
         self._adopt_history()
+        self._adopt_baseline()
 
     def _adopt_history(self):
         if not self.loaded:
@@ -216,6 +267,20 @@ class Engine:
         self.log(f"# wczytano historię: {len(recs)} s z ostatnich {self.hist_s / 60:.0f} min"
                  + ("" if recs else " (zapis był starszy – start bez historii)"))
 
+    def _finish_calibration(self, now):
+        self.calib_done = True
+        ref = self._compute_reference(now + EXCL_S)
+        if ref is None:
+            self.log("! kalibracja nieudana (za mało spójnych danych) – podstawa budowana na bieżąco")
+            return
+        ref["t"] = now
+        self.last_ref = ref
+        self.baseline = {**ref, "mode": "pusty pokój (kalibracja)"}
+        self.log(f"# kalibracja zakończona: {ref['n']} s spójnych danych pustej sali")
+        if self.baseline_out:
+            self.save_baseline(self.baseline_out, ref, source=f"kalibracja {datetime.fromtimestamp(now):%Y-%m-%d %H:%M:%S}")
+            self.log(f"# kalibracja zapisana: {self.baseline_out}")
+
     def links_primary(self):
         return next(l for l in self.links.values() if l.name == self.primary)
 
@@ -237,6 +302,28 @@ class Engine:
                        "last_ref": self._ref_json()}, fh)
         os.replace(tmp, path)
 
+    def _adopt_baseline(self):
+        """Podstawa 'pusty pokój' wczytana z pliku (realtime.py calibrate) – zamiast zgadywania tła na starcie."""
+        b, self._baseline_raw = self._baseline_raw, None
+        if not b:
+            return
+        names = {l.name: l.mac for l in self.links.values()}
+        if b.get("primary") != self.primary or any(names.get(k) not in (None, v) for k, v in b.get("links", {}).items()):
+            self.log("! plik kalibracji pochodzi z innego układu łączy – pomijam")
+            return
+        ref = b["ref"]
+        for v in ref["links"].values():
+            v["prof"] = np.array(v["prof"])
+        ref["mode"] = "pusty pokój (kalibracja)"
+        self.baseline = ref
+        self.log(f"# wczytano kalibrację pustego pokoju ({ref.get('n')} s, {b.get('source', '?')})")
+
+    def save_baseline(self, path, ref, source=""):
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        with open(path, "w") as fh:
+            json.dump({"primary": self.primary, "links": {l.name: l.mac for l in self.links.values()},
+                       "source": source, "ref": self._ref_json()}, fh)
+
     def _ref_json(self):
         if self.last_ref is None:
             return None
@@ -249,6 +336,8 @@ class Engine:
         """Podstawa z historii; gdy historia jej nie daje (np. ktoś jest w pokoju dłużej niż 5 min i chwile
         kalibracji wypadły z historii), używana jest ostatnia wyznaczona podstawa – tryb '(z pamięci)'."""
         ref = self._compute_reference(now)
+        if self.baseline is not None and (ref is None or not ref["mode"].startswith("pusty pokój")):
+            return self.baseline          # kalibracja z pliku ma pierwszeństwo przed "tłem startowym"
         if ref is not None:
             ref["t"] = now
             self.last_ref = ref
@@ -382,6 +471,14 @@ class Engine:
         while self.history and self.history[0]["t"] < now - self.hist_s:
             self.history.popleft()
         rec = self._record(now)
+        if self.calib_s > 0 and not self.calib_done:
+            if self.calib_end is None:
+                self.calib_end = now + self.calib_s
+            if now < self.calib_end:                       # kalibracja: sala z założenia pusta
+                rec["state"] = "empty" if rec.get("ft") else None
+                out["mode"] = f"kalibracja pustej sali, zostało {self.calib_end - now:.0f} s"
+                return self._finish(out, rec)
+            self._finish_calibration(now)
         ref = self.reference(now)
         if ref is None or self.primary not in rec["links"] or not rec.get("ft"):
             out["mode"] = "kalibracja"
@@ -400,19 +497,19 @@ class Engine:
         # --- ruch (Doppler)
         E4, F4, _ = self._frames(rec, now - WIN_MOVE_S)
         E6, _, _ = self._frames(rec, now - WIN_MULTI_S)
-        act4 = E4 > FL.T_ACTIVE_E * ref["E"]
+        act4 = E4 > T_ACTIVE_E * ref["E"]
         af = float(act4.mean()) if len(E4) else 0.0
         er4 = float(np.median(E4) / ref["E"]) if len(E4) else 0.0
         er6 = float(np.median(E6) / ref["E"]) if len(E6) else 0.0
         speed = float(np.percentile(F4[act4], 90) * LAMBDA) if act4.sum() >= 3 else None
-        rec["af"] = float((np.array(rec["E"]) > FL.T_ACTIVE_E * ref["E"]).mean()) if rec["E"] else 0.0
+        rec["af"] = float((np.array(rec["E"]) > T_ACTIVE_E * ref["E"]).mean()) if rec["E"] else 0.0
 
         # surowe wyniki tej sekundy
         mov_hist = [r["er"] for r in self.history if r.get("state") == "moving" and r.get("er")]
         rel = er4 / np.median(mov_hist) if len(mov_hist) >= 20 else 0
-        raw = {"obecnosc": dev > FL.T_PRESENCE_DEV or af >= FL.T_PRESENCE_ACTIVE or er4 >= T_PRES_ENERGY_RT,
-               "ruch": af >= FL.T_MOVING_ACTIVE,
-               "wiele_osob": er6 >= FL.T_MULTI_ENERGY}
+        raw = {"obecnosc": dev > T_PRESENCE_DEV or af >= T_PRESENCE_ACTIVE or er4 >= T_PRESENCE_ENERGY,
+               "ruch": af >= T_MOVING_ACTIVE,
+               "wiele_osob": er6 >= T_MULTI_ENERGY}
         raw["wzmozony"] = raw["ruch"] and (er6 >= T_WZM_ENERGY or (speed or 0) >= T_WZM_SPEED or rel >= T_WZM_REL)
         # potwierdzone stany (N kolejnych zgodnych sekund)
         st = {k: self.deb[k].update(v) for k, v in raw.items()}
@@ -421,7 +518,14 @@ class Engine:
         multi = self.present and st["wiele_osob"]
         wzm = moving and st["wzmozony"]
         out["raw"] = raw
-        sure_empty = dev < 0.5 * FL.T_PRESENCE_DEV and af < 0.05 and er4 < 1.3
+        if self.was_present and not self.present:
+            last_move = max((r["t"] for r in self.history if r.get("state") == "moving"), default=None)
+            if last_move is not None and now - last_move <= 20:
+                out["events"].append({"t": last_move, "event": "wszyscy_wyszli", "energy_after": None,
+                                      "doors": [], "from_empty": False})
+        self.was_present = self.present
+        out["af_sec"] = rec["af"]
+        sure_empty = dev < 0.5 * T_PRESENCE_DEV and af < 0.05 and er4 < 1.3
         rec["state"] = "moving" if moving else "present" if self.present else "empty" if sure_empty else "uncertain"
         rec["er"] = er4
         F = out["flags"]
@@ -429,6 +533,12 @@ class Engine:
                  wiecej_niz_jedna_osoba=multi, idzie_wiecej_niz_jedna=moving and multi, wzmozony_ruch=wzm)
         out["features"] = {"dev_ratio": _f(dev, 1), "active_fraction": _f(af, 2), "energy_ratio_4s": _f(er4, 2),
                            "energy_ratio_6s": _f(er6, 2), "path_speed_p90": _f(speed, 2), "rel_to_typical_motion": _f(rel, 2)}
+        for name, rl in ref["links"].items():                      # cechy wszystkich łączy (diagnostyka)
+            if name in rec["links"]:
+                cur = rec["links"][name]
+                out["features"][f"dev1s_{name}"] = _f((1 - np.corrcoef(cur["prof"], rl["prof"])[0, 1]) / rl["dev_noise"], 2)
+                out["features"][f"mi_{name}"] = _f(cur["mi"] / max(rl["mi"], 1e-9), 3)
+                out["features"][f"rssi_{name}"] = _f(cur["rssi"] - rl["rssi"], 1)
 
         # --- zdarzenia skokowe (drzwi)
         if ref["d_noise"] and rec.get("d"):
@@ -436,6 +546,7 @@ class Engine:
             for i in np.where(d > T_DOOR * ref["d_noise"])[0]:
                 if not self.doors or dt[i] - self.doors[-1] > 1.5:
                     self.doors.append(float(dt[i]))
+                    out.setdefault("doors_new", []).append(float(dt[i]))
         self.doors = [x for x in self.doors if x > now - 60]
 
         # --- wejścia (ta sama reguła co flags.py, na osi 0.5 s z ostatnich 25 s)
@@ -470,37 +581,43 @@ class Engine:
         E, _, T = self._frames(rec, now - 25)
         if len(T) < 20:
             return
-        b0 = np.floor((T[0]) / FL.BIN_S) * FL.BIN_S
-        bins = np.arange(b0, T[-1] - FL.BIN_S / 2, FL.BIN_S)
-        act = E > FL.T_ACTIVE_E * ref["E"]
+        b0 = np.floor((T[0]) / BIN_S) * BIN_S
+        bins = np.arange(b0, T[-1] - BIN_S / 2, BIN_S)
+        act = E > T_ACTIVE_E * ref["E"]
         tl = []
         for b in bins:
-            m = (T >= b) & (T < b + FL.BIN_S)
+            m = (T >= b) & (T < b + BIN_S)
             tl.append(float(act[m].mean()) if m.any() else 0.0)
-        found = FL.detect_entry(tl, bins, T, E, ref["E"], self.doors)
+        found = detect_entry(tl, bins, T, E, ref["E"], self.doors)
         for e in found:
             prev = next((x for x in self.entries if abs(x["t_start"] - e["t_start"]) <= 1.0), None)
-            prior_empty = any(r.get("state") == "empty" for r in self.history if e["t_start"] - 4 <= r["t"] < e["t_start"])
-            desc = "weszlo_wiecej_niz_jedna" if e["multi"] else "weszla_jedna_osoba"
+            before = [r for r in self.history if e["t_start"] - 5 <= r["t"] < e["t_start"] - 0.5]
+            prior_empty = len(before) >= 3 and sum(r.get("state") in ("empty", "uncertain") for r in before) >= 0.75 * len(before)
+            # kierunku (wejście/wyjście) przy osobach w sali nie da się wiarygodnie ustalić z 2 łączy –
+            # wejście zgłaszamy tylko do pustego pokoju, resztę jako "ruch po bezruchu"
+            if prior_empty:
+                desc = "weszlo_wiecej_niz_jedna" if e["multi"] else "weszla_jedna_osoba"
+            else:
+                desc = "ruch_po_bezruchu"
             ev = {"t": e["t_start"], "event": desc, "energy_after": e["energy_after"], "doors": e["door_events"],
                   "from_empty": prior_empty}
             if prev is None:
-                self.entries.append({"t_start": e["t_start"], "multi": e["multi"], "shown": now})
+                self.entries.append({"t_start": e["t_start"], "multi": e["multi"], "shown": now, "entry": prior_empty})
                 out["events"].append(ev)
-            elif e["multi"] and not prev["multi"] and now - prev["t_start"] < 15:
+            elif prev["entry"] and e["multi"] and not prev["multi"] and now - prev["t_start"] < 15:
                 prev["multi"], prev["shown"] = True, now
                 ev["event"] = "weszlo_wiecej_niz_jedna"
                 ev["update"] = True
                 out["events"].append(ev)
         self.entries = [x for x in self.entries if x["t_start"] > now - 60]
-        recent = [x for x in self.entries if now - x["shown"] <= EVENT_HOLD_S]
+        recent = [x for x in self.entries if now - x["shown"] <= EVENT_HOLD_S and x["entry"]]
         out["flags"]["weszlo_wiecej_niz_jedna"] = any(x["multi"] for x in recent)
         out["flags"]["weszla_jedna_osoba"] = any(not x["multi"] for x in recent) and not out["flags"]["weszlo_wiecej_niz_jedna"]
 
     def _static_run(self, state, now):
         n = 0
         for r in reversed(self.history):
-            if r.get("state") != state or (r.get("af") or 0) >= FL.T_PRESENCE_ACTIVE:
+            if r.get("state") != state or (r.get("af") or 0) >= T_PRESENCE_ACTIVE:
                 break
             n += 1
         return n * HOP_S

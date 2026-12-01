@@ -1,31 +1,10 @@
 {
+  "opis": "Liczba kolejnych sekund (decyzji), przez które surowy wynik musi się utrzymać, żeby flaga się włączyła (on) albo wyłączyła (off). Dobrane na nagraniach z etykietami: N = najdłuższy chwilowy błąd + 1 (krótkie nagrania sesji 1305/1318/1341/sala1), skorygowane na długich nagraniach z osią czasu (1605, dlugie2): wiele_osob.off 2->10, wzmozony.on 2->4.",
   "debounce": {
-    "obecnosc": {
-      "on": 2,
-      "off": 6
-    },
-    "ruch": {
-      "on": 2,
-      "off": 2
-    },
-    "wiele_osob": {
-      "on": 3,
-      "off": 2
-    },
-    "wzmozony": {
-      "on": 2,
-      "off": 2
-    },
-    "anomalia": {
-      "on": 3,
-      "off": 6
-    }
-  },
-  "sessions": [
-    "20261201_1305",
-    "20261201_1318",
-    "20261201_1341",
-    "sala1"
-  ],
-  "n_max": 6
+    "obecnosc":   {"on": 2, "off": 6},
+    "ruch":       {"on": 2, "off": 2},
+    "wiele_osob": {"on": 3, "off": 10},
+    "wzmozony":   {"on": 4, "off": 2},
+    "anomalia":   {"on": 3, "off": 6}
+  }
 }
