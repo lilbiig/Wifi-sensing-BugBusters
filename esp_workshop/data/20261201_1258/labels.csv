@@ -1,0 +1,5 @@
+file,label,person,rep,rx,port,start,duration_s,packets,foreign_packets,pkt_per_s,rssi_mean,motion_mean
+pusty/pusty_osoba1_01_rx1.csv,pusty,osoba1,1,rx1,/dev/ttyUSB0,2026-12-01T12:59:15,10.0,120,321,12.0,-84.5,3.021
+pusty/pusty_osoba1_01_rx2.csv,pusty,osoba1,1,rx2,/dev/ttyUSB1,2026-12-01T12:59:15,10.0,466,2,46.6,-63.8,3.676
+siedzi/siedzi_osoba1_01_rx1.csv,siedzi,osoba1,1,rx1,/dev/ttyUSB0,2026-12-01T12:59:32,10.01,139,384,13.9,-83.2,3.164
+siedzi/siedzi_osoba1_01_rx2.csv,siedzi,osoba1,1,rx2,/dev/ttyUSB1,2026-12-01T12:59:32,10.01,488,1,48.7,-63.9,3.846

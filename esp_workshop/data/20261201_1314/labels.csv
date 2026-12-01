@@ -1,0 +1,3 @@
+file,label,person,rep,rx,port,start,duration_s,packets,foreign_packets,pkt_per_s,rssi_mean,motion_mean
+pusty/pusty_osoba1_01_rx1.csv,pusty,osoba1,1,rx1,/dev/ttyUSB0,2026-12-01T13:14:41,10.0,76,63,7.6,-70.1,1.989
+pusty/pusty_osoba1_01_rx2.csv,pusty,osoba1,1,rx2,/dev/ttyUSB1,2026-12-01T13:14:41,10.0,476,0,47.6,-73.0,2.765

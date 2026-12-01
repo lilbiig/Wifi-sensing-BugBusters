@@ -1,0 +1,17 @@
+file,label,person,rep,rx,port,start,duration_s,packets,foreign_packets,pkt_per_s,rssi_mean,motion_mean
+pusty/pusty_osoba1_01_rx1.csv,pusty,osoba1,1,rx1,/dev/ttyUSB0,2026-12-01T13:18:39,10.01,273,229,27.3,-71.0,2.989
+pusty/pusty_osoba1_01_rx2.csv,pusty,osoba1,1,rx2,/dev/ttyUSB1,2026-12-01T13:18:39,10.01,451,0,45.1,-80.5,4.937
+siedzi/siedzi_osoba1_01_rx1.csv,siedzi,osoba1,1,rx1,/dev/ttyUSB0,2026-12-01T13:19:44,10.01,214,248,21.4,-72.8,3.593
+siedzi/siedzi_osoba1_01_rx2.csv,siedzi,osoba1,1,rx2,/dev/ttyUSB1,2026-12-01T13:19:44,10.01,340,0,34.0,-84.3,4.635
+stoi/stoi_osoba1_01_rx1.csv,stoi,osoba1,1,rx1,/dev/ttyUSB0,2026-12-01T13:20:06,10.01,250,227,25.0,-71.5,2.456
+stoi/stoi_osoba1_01_rx2.csv,stoi,osoba1,1,rx2,/dev/ttyUSB1,2026-12-01T13:20:06,10.01,446,0,44.6,-81.0,4.215
+chodzi/chodzi_osoba1_01_rx1.csv,chodzi,osoba1,1,rx1,/dev/ttyUSB0,2026-12-01T13:20:23,10.01,202,210,20.2,-73.2,3.882
+chodzi/chodzi_osoba1_01_rx2.csv,chodzi,osoba1,1,rx2,/dev/ttyUSB1,2026-12-01T13:20:23,10.01,453,1,45.3,-81.3,4.098
+skacze/skacze_osoba1_01_rx1.csv,skacze,osoba1,1,rx1,/dev/ttyUSB0,2026-12-01T13:21:39,10.01,211,190,21.1,-73.3,2.507
+skacze/skacze_osoba1_01_rx2.csv,skacze,osoba1,1,rx2,/dev/ttyUSB1,2026-12-01T13:21:39,10.01,451,0,45.1,-81.3,4.172
+biega/biega_osoba1_01_rx1.csv,biega,osoba1,1,rx1,/dev/ttyUSB0,2026-12-01T13:24:12,10.0,158,148,15.8,-72.0,1.591
+biega/biega_osoba1_01_rx2.csv,biega,osoba1,1,rx2,/dev/ttyUSB1,2026-12-01T13:24:12,10.0,451,0,45.1,-80.2,3.286
+macha/macha_osoba1_01_rx1.csv,macha,osoba1,1,rx1,/dev/ttyUSB0,2026-12-01T13:25:06,10.01,225,148,22.5,-74.0,3.363
+macha/macha_osoba1_01_rx2.csv,macha,osoba1,1,rx2,/dev/ttyUSB1,2026-12-01T13:25:06,10.01,456,1,45.6,-81.2,4.278
+przysiady/przysiady_osoba1_01_rx1.csv,przysiady,osoba1,1,rx1,/dev/ttyUSB0,2026-12-01T13:25:46,10.0,203,175,20.3,-74.2,2.204
+przysiady/przysiady_osoba1_01_rx2.csv,przysiady,osoba1,1,rx2,/dev/ttyUSB1,2026-12-01T13:25:46,10.0,441,0,44.1,-82.9,4.281

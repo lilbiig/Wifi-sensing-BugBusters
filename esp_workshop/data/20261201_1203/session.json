@@ -1,0 +1,24 @@
+{
+  "created": "2026-12-01T12:03:36.442423",
+  "port": "/dev/ttyUSB0",
+  "baud": 921600,
+  "duration_s": 10,
+  "activities": [
+    "pusty",
+    "siedzi",
+    "stoi",
+    "chodzi",
+    "skacze",
+    "biega",
+    "macha",
+    "przysiady"
+  ],
+  "location": "",
+  "people": [
+    "mega",
+    "osoba1"
+  ],
+  "WIFI_CHANNEL": "13",
+  "PACKET_RATE": "50",
+  "WIFI_SSID": "BugBusters"
+}
