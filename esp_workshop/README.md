@@ -1,4 +1,4 @@
-# WiFi Sensing — ESP32 CSI (macOS / Linux / WSL)
+# WiFi Sensing — lokalizacja ludzi z ESP32 CSI (macOS / Linux / WSL)
 
 Instrukcja organizatorów, przeniesiona na macOS (Intel i Apple Silicon), działa też na Linuksie i w WSL. Jeden plik konfiguracyjny (`csi.conf`) i jeden skrypt (`esp.sh`) zastępują ręczne klikanie w `menuconfig`.
 
@@ -8,7 +8,9 @@ esp_workshop/
 ├── setup_linux.sh     # to samo dla Ubuntu/Debian/WSL2
 ├── esp.sh             # budowanie / wgrywanie / monitor / zapis CSI
 ├── csi.conf           # SSID, hasło, kanał, packet rate, baud  ← EDYTUJ TO
-├── tools/             # csi_capture.py, csi_record.py (nagrywanie), csi_dataset.py (analiza)
+├── layout.json        # układ pomieszczenia: płytki (pozycje, role, MAC), strefy  ← EDYTUJ TO
+├── layouts/           # szablony: 2tx_1rx.json (zalecany), 1tx_2rx.json
+├── tools/             # nagrywanie, analiza, trening, mapa na żywo, symulator
 ├── ESP32-CSI-Tool/    # repo StevenMHernandez/ESP32-CSI-Tool (klonowane przez setup, nie ma go w git)
 ├── firmware/          # gotowe .bin po kompilacji (generowane, nie ma ich w git)
 └── data/              # nagrane pliki CSV
@@ -158,141 +160,147 @@ Na żywo widać `pkt/s`, średnie RSSI i liczbę zapisanych pomiarów. **Kryteri
 
 Szybki podgląd w przeglądarce bez niczego: https://googlechromelabs.github.io/serial-terminal/ (Chrome, baud 921600). Zamknij wcześniej monitor, bo port może być otwarty tylko w jednym programie naraz.
 
-## 5. Nagrywanie aktywności (siedzi / stoi / skacze / biega …)
+## 5. Lokalizacja ludzi w pomieszczeniu (3 płytki)
 
-### Ustawienie
+> Instrukcja krok po kroku dla testu 1 nadajnik + 2 odbiorniki: **[pomiary.md](pomiary.md)**.
 
-1. Postaw płytki na stałe, 2–4 m od siebie, najlepiej na wysokości ok. 1 m. Strefa ruchu jest **między** nimi. Zaklej je taśmą i **nie ruszaj do końca nagrań**.
-2. Odbiornik (ap) podłącz kablem do Maca, nadajnik (sta) do powerbanka.
-3. Osoba prowadząca siada przy laptopie poza strefą i przez cały czas siedzi w tym samym miejscu. Osoba „aktorka” wchodzi w strefę.
+### Jak to działa
 
-### Nagrywanie
+CSI mierzy się **na łączu** nadajnik → odbiornik. Człowiek najmocniej zaburza sygnał, gdy jest blisko linii między nimi, w tzw. strefie Fresnela, czyli wąskiej elipsie wokół tej linii. Kilka łączy przecinających pokój pod różnymi kątami pozwala więc ocenić, **gdzie** ktoś jest. Z 3 płytek da się zrobić 2 łącza.
 
-```bash
-./esp.sh record
-```
+| Układ | Płytki | Kable USB do laptopa | Łącza |
+|---|---|---|---|
+| **`2tx_1rx`** (zalecany) | RX1 = `active_ap`, TX1 i TX2 = `active_sta` | **1** (tylko RX1) | TX1>RX1, TX2>RX1 |
+| `1tx_2rx` | TX1 = `active_sta`, RX1 = `active_ap`, RX2 = `passive` | 2 (RX1 i RX2) | TX1>RX1, TX1>RX2 |
 
-Skrypt pyta o imię osoby i opis ustawienia, sprawdza, czy płyną dane, a potem pokazuje menu:
+W układzie `1tx_2rx` nadajnik musi wysyłać ramki 802.11g (`TX_LEGACY_RATE=1` w `csi.conf`, domyślnie włączone). Odbiornik `passive` nie raportuje CSI z ramek 802.11n nadajnika. Zmianę wprowadza łatka `patches/active_sta_legacy_rate.patch`, którą `esp.sh` nakłada automatycznie przy kompilacji.
 
-```
-Aktywności (osoba: ania, nagrane/plan):
-   1) pusty          0/3 ← następna
-   2) siedzi         0/3
-   3) stoi           0/3
-   4) chodzi         0/3
-   5) skacze         0/3
-   6) biega          0/3
-   7) macha          0/3
-   8) przysiady      0/3
-  Enter=nagraj następną  nr=wybierz  +nazwa=nowa aktywność  o=zmień osobę  u=usuń ostatnie  q=koniec
-```
+Geometria obu układów jest równoważna (2 łącza ze wspólnym końcem). `2tx_1rx` jest wygodniejszy, bo nadajniki stoją na powerbankach w dowolnym miejscu, a do laptopa idzie jeden kabel. W `1tx_2rx` oba odbiorniki muszą mieć kabel do laptopa, więc potrzebne są dłuższe kable USB albo hub. Oprogramowanie obsługuje oba układy i więcej łączy. Jest napisane pod „wiele AP w budynku”: odczyt z wielu portów naraz, łącza identyfikowane po MAC.
 
-- **Enter** nagrywa następną aktywność z planu. Kolejność jest przeplatana (pusty, siedzi, …, potem znów pusty), żeby dryf sygnału nie mieszał się z etykietami.
-- Komputer **mówi po polsku** nazwę aktywności i „start za 3”. Potem są 3 tyknięcia, „ping” na starcie i „dzwonek” na końcu. Aktorka nie musi patrzeć na ekran.
-- W trakcie nagrania widać pakiety na sekundę i **pasek ruchu**. Przy `pusty` pasek powinien być prawie zerowy, przy `skacze` i `biega` duży. Jeśli nie jest, coś jest nie tak.
-- `u` usuwa ostatnie nagranie, gdy coś poszło źle (ktoś wszedł, aktorka zaczęła za późno itp.).
-- `+lezy` dodaje nową aktywność w locie. `o` zmienia osobę: nagrania kilku osób to podstawa, żeby model nie uczył się jednej sylwetki.
+Dwie metody, obie widoczne na mapie na żywo:
 
-Opcje (po `--`):
+1. **Geometryczna (RTI, *radio tomographic imaging*).** Nie wymaga treningu. Wystarczy kalibracja pustego pokoju (15 s) i pozycje płytek w `layout.json`. Zaburzone łącze „zapala” swoją elipsę. Przy 2 łączach mówi, **przy którym łączu** ktoś jest, ale nie gdzie wzdłuż niego. Każde dodatkowe AP w budynku poprawia rozdzielczość. To podejście skaluje się na produkt: firma ochroniarska rysuje AP na planie i kalibruje pusty budynek.
+2. **Model stref (uczenie maszynowe).** Klasyfikator „w której strefie jest osoba / pusto” uczony na nagraniach z **tego** pomieszczenia. Dostaje cechy z **obu łączy naraz** (fuzja wczesna). Jest dokładniejszy, ale trzeba go uczyć na miejscu i po każdym przesunięciu płytek.
+
+### Krok 1: układ i płytki
 
 ```bash
-./esp.sh record -- --duration 15 --reps 5 --person ania
-./esp.sh record -- --activities "pusty,siedzi,stoi,skacze,biega,upadek" --session sala1
-./esp.sh record -- --auto --pause 5     # cały plan sam, bez Enter (5 s przerwy)
-./esp.sh record -- --session sala1      # istniejąca sesja = dopisywanie
+./esp.sh layout use 2tx_1rx     # albo 1tx_2rx
+# edytuj layout.json: wymiary pokoju (m), pozycje płytek x/y (m), siatka stref
+./esp.sh layout                 # sprawdź rysunek layout.png
 ```
 
-Wyniki:
+`layout.json` (to ten plik w przyszłości zapisze aplikacja z planem budynku):
 
+```json
+"room":  {"width_m": 6.0, "height_m": 4.0},
+"nodes": [ {"id": "RX1", "role": "ap",  "x": 0.0, "y": 2.0},
+           {"id": "TX1", "role": "sta", "x": 6.0, "y": 0.3},
+           {"id": "TX2", "role": "sta", "x": 6.0, "y": 3.7} ],
+"zones": {"grid": {"cols": 3, "rows": 2}},          // strefy A1..C2; można też listę prostokątów
+"live":  {"window_s": 2, "fresnel_width_m": 0.6, "presence_threshold": 3, "crowd_factor": 2.5}
 ```
-data/<sesja>/
-├── session.json                 # kanał, packet rate, osoby, opis ustawienia
-├── labels.csv                   # 1 linia na nagranie: plik, etykieta, osoba, pkt/s, RSSI, ruch
-├── pusty/pusty_ania_01.csv
-├── skacze/skacze_ania_01.csv    # każda linia: pc_time,label,person,rep + surowe CSI_DATA
-└── ...
-```
 
-### Dobre praktyki dla czystego zbioru danych
+**Ustawienie płytek:**
+- Na wysokości ok. 1–1,2 m, czyli na poziomie tułowia. Zaklej je taśmą.
+- Łącza powinny **przecinać** obszar, w którym będą ludzie, i biec pod wyraźnym kątem do siebie. Najgorzej, gdy oba łącza biegną wzdłuż jednej ściany.
+- Odległość TX–RX od 3 do 7 m.
+- Strefy co najmniej 1,5 × 1,5 m. Mniejszych z 2 łączy nie da się rozróżnić.
 
-- Na początku **i na końcu** sesji nagraj `pusty` (pusty pokój), żeby wiedzieć, czy otoczenie się nie zmieniło.
-- Nagrywaj 10–15 s, co najmniej 3–5 powtórzeń każdej aktywności i co najmniej 2–3 osoby.
-- Statyczne `siedzi` i `stoi` nagrywaj w kilku miejscach strefy, bo to głównie zmiana pozycji, nie ruch.
-- W czasie nagrania nikt inny nie chodzi po strefie. Najlepiej, żeby inne zespoły w pobliżu też nie chodziły.
-- Przy każdej zmianie ustawienia (inna sala, przesunięte płytki) zacznij **nową sesję** (`--session`).
-
-### Analiza
+Wgraj płytki. Po każdym wgraniu skrypt odczytuje MAC płytki i pyta, którym węzłem z układu jest (np. TX1 czy TX2). **Podpisz płytki markerem.**
 
 ```bash
-./esp.sh analyze                      # ostatnia sesja
-./esp.sh analyze data/sala1 -- --window 2 --step 0.5 --fs 50 --trim 1
+./esp.sh flash ap        # RX1
+./esp.sh flash sta       # TX1  (potem odłącz, podłącz kolejną)
+./esp.sh flash sta       # TX2
+./esp.sh layout          # wszystkie węzły powinny mieć MAC
 ```
 
-Wypisuje tabelę (nagrania, sekundy, pkt/s, RSSI i ruch na aktywność) i tworzy:
+Nadajniki ustaw w miejscach z `layout.json` i podłącz do powerbanków. Szybki test: `./esp.sh live`, potem 15 s kalibracji przy pustym pokoju i przejście przez linie łączy. Powinny „zapalać się” właściwe elipsy.
 
-- `plots/overview.png`: heatmapa amplitudy dla każdej aktywności i linia ruchu. **To pierwsza rzecz do obejrzenia.**
-- `plots/motion_by_activity.png`: czy wskaźnik ruchu rozdziela aktywności.
-- `plots/recordings/*.png`: każde nagranie osobno, do wyłapania wadliwych.
-- `dataset.npz`: okna gotowe do ML: `X [okna, próbki, podnośne]`, `y` (etykiety), `groups` (nagranie), `persons`.
+### Krok 2: nagrania treningowe
 
-Przetwarzanie: zostają tylko pakiety od **naszego nadajnika** (najczęstszy MAC). Ramki innych urządzeń na kanale są odrzucane, a inny MAC można wskazać przez `--mac`. Amplituda = √(im² + re²). Puste podnośne (DC i pasma ochronne) są odrzucane, zostaje ok. 52 z 64. Sygnał jest resamplowany do stałego `fs`, bo pakiety przychodzą nierówno. Początek i koniec nagrania są obcinane (`--trim`).
-
-W Pythonie lub notebooku (`.venv/bin/python`, `.venv/bin/pip install scikit-learn jupyter`):
-
-```python
-import numpy as np
-d = np.load("data/sala1/dataset.npz")
-X, y, groups, persons = d["X"], d["y"], d["groups"], d["persons"]
-# Train/test: dziel po NAGRANIACH (groups) albo po OSOBACH, nigdy losowo po oknach —
-# sąsiednie okna z tego samego nagrania są prawie identyczne i wynik byłby zawyżony.
-
-# albo surowo:
-import sys; sys.path.insert(0, "tools")
-from csi_dataset import load_session
-recs = load_session("data/sala1")   # lista dict: t, amp [N,64], phase, rssi, label, person
+```bash
+./esp.sh record -- --session sala1 --person ania
 ```
 
-> Na tym Macu nagrywanie i analiza zostały sprawdzone na symulatorze ESP32 (wirtualny port). Na prawdziwych płytkach pierwszy raz uruchom krótko: `./esp.sh record -- --duration 5 --reps 1`.
+Domyślne etykiety to `pusty` i wszystkie strefy z układu (`a1`, `b1`, …). Komputer mówi po polsku „strefa A 1, start za 3”. Osoba wchodzi do strefy i **przez całe nagranie (20 s) zostaje w niej**: chodzi powoli, stoi, obraca się, siada. Model ma rozpoznać „osoba w strefie”, a nie jedną konkretną pozę. Przy `pusty` wszyscy wychodzą ze strefy pomiaru, także prowadzący.
 
-### Plan nagrań pod trenowanie modelu
-
-**Klasy.** Lepiej mniej, ale dobrze rozróżnialnych:
-
-| Klasa | Co robi osoba | Uwagi |
+| | minimum | dobrze |
 |---|---|---|
-| `pusty` | nikogo w strefie | klasa bazowa, **obowiązkowa** |
-| `stoi` | stoi nieruchomo | zmieniaj miejsce w strefie między powtórzeniami |
-| `siedzi` | siedzi na krześle, spokojnie | jw. |
-| `chodzi` | chodzi w tę i z powrotem między płytkami | normalne tempo |
-| `biega` | trucht w miejscu albo po strefie | |
-| `skacze` | podskoki obunóż | |
-| `przysiady` | przysiady w stałym rytmie | |
-| `macha` | stoi i macha rękami | trudniejsze, mały ruch |
-| *(opcjonalnie)* `lezy`, `upadek` | | `upadek` nagrywaj ostrożnie, na materacu |
-
-**Ile:**
-
-| | minimum (szybki prototyp) | dobrze |
-|---|---|---|
-| długość nagrania | 10 s | 15 s |
-| powtórzeń na klasę na osobę | 3 | 5 |
+| nagranie | 15 s | 20–30 s |
+| powtórzeń każdej strefy | 3 | 5 |
 | osób | 2 | 3–4 |
-| czas na osobę (8 klas) | ~8 min | ~15 min |
+| czas na osobę (6 stref + pusty, 5 powt.) | ~10 min | ~20 min |
 
-Przy `--window 2 --step 0.5` jedno 15-sekundowe nagranie daje ok. 23 okna. 5 powtórzeń × 3 osoby to ok. 350 okien na klasę, co wystarcza na Random Forest albo małą sieć 1D-CNN.
+Te same zasady co wcześniej: kolejność jest przeplatana, `u` usuwa nieudane nagranie, `o` zmienia osobę. W trakcie nagrania widać pasek ruchu **dla każdego łącza osobno**, więc od razu widać, czy łącze „widzi” daną strefę.
+
+Dodatkowe opcje:
 
 ```bash
-./esp.sh record -- --session sala1 --duration 15 --reps 5 --person ania
-# potem kolejna osoba (dopisuje do tej samej sesji):
-./esp.sh record -- --session sala1 --duration 15 --reps 5 --person bartek
+./esp.sh record -- --labels "0os,1os,2os,3os" --session tlum1   # liczba osób (pod alarm zgromadzenia)
+./esp.sh record -- --auto --pause 6                              # cały plan bez Enter
+./esp.sh record -- --rx RX1=/dev/cu.usbserial-0001 --rx RX2=/dev/cu.usbserial-0002  # ręczne porty
 ```
 
-**Żeby model działał na prezentacji, a nie tylko w Twoim notebooku:**
+### Krok 3: analiza i trening
 
-- **Test na osobie, której model nie widział.** Ucz na ania i bartek, testuj na cezary. Wynik z losowego podziału okien jest zawsze zawyżony.
-- CSI zależy od pokoju i ułożenia płytek. **Model nauczony w jednej sali w innej zwykle nie działa.** Nagrania do treningu rób tam, gdzie będzie demo. Jeśli płytki się przesuną, nagraj chociaż po 1–2 powtórzenia każdej klasy na nowo.
-- Dobrze jest mieć osobną, krótszą sesję z innej pory dnia jako test „na czysto”.
-- Jeśli `pkt/s` jest dużo poniżej `PACKET_RATE` (np. 18 zamiast 50), zmień kanał albo przybliż płytki. Ruch człowieka mieści się w ok. 0–10 Hz, więc 20+ pkt/s to minimum.
+```bash
+./esp.sh analyze data/sala1
+./esp.sh train   data/sala1                   # walidacja: niewidziane powtórzenia
+./esp.sh train   data/sala1 -- --by person    # walidacja: niewidziana osoba (uczciwsza)
+```
+
+Najpierw obejrzyj **`plots/zones_per_link.png`**. Dla każdego łącza pokazuje, jak mocno zaburzają je poszczególne strefy. Strefy przy linii łącza powinny być najjaśniejsze. Jeśli wszystko jest jednakowe, zmień ustawienie płytek, zanim nagrasz więcej danych.
+
+`train` wypisuje trafność na niewidzianych danych, macierz pomyłek i udział łączy w decyzjach. Zapisuje `model.joblib`, który razem z modelem zawiera bazę pustego pokoju i poziom zaburzenia „1 osoba” (do alarmu zgromadzenia).
+
+### Krok 4: mapa na żywo (demo)
+
+```bash
+./esp.sh live                                      # pyta, czy użyć ostatniego modelu
+./esp.sh live -- --model data/sala1/model.joblib
+./esp.sh live -- --calib data/sala1                # tylko RTI, baza z nagrań 'pusty'
+./esp.sh live -- --calib-time 20                   # tylko RTI, kalibracja na starcie
+```
+
+Na ekranie widać:
+- plan pokoju z mapą zaburzeń (RTI),
+- strefę wskazaną przez model, z prawdopodobieństwem,
+- słupki zaburzenia każdego łącza i pakiety na sekundę,
+- status: **Pusto / Obecność / ALARM zgromadzenia**. Alarm zapala się, gdy suma zaburzeń przekracza `crowd_factor` × poziom jednej osoby.
+
+Co 0,5 s stan trafia do **`live_state.json`**. To punkt podpięcia przyszłej aplikacji dla ochrony:
+
+```json
+{"status": "Obecność — strefa B1 (84%)", "position_m": [3.1, 1.2],
+ "zone": {"id": "b1", "p": 0.84, "all": {...}}, "vs_one_person": 1.1,
+ "links": {"TX1>RX1": {"score": 12.4, "pkt_s": 41}, "TX2>RX1": {"score": 1.2, "pkt_s": 39}}}
+```
+
+### Bez płytek: symulator
+
+```bash
+./esp.sh sim                                   # wirtualne porty, osoba krąży po strefach
+./esp.sh live -- --rx RX1=/dev/ttys005 -b 115200 --no-identify   # port z wyjścia sim
+./esp.sh sim -- session --out data/sym --reps 3   # gotowa sesja do testu analyze/train
+```
+
+Symulator ma uproszczoną fizykę. Służy do testowania kodu, aplikacji i wizualizacji, **a nie** do oceny dokładności. Liczby z prawdziwych płytek będą inne.
+
+### Ograniczenia, o których warto powiedzieć jury
+
+- 2 łącza dają **strefy**, a nie dokładne współrzędne. Dokładność rośnie z każdym AP, bo w budynku łącza tworzą siatkę.
+- Model stref jest związany z pomieszczeniem i ułożeniem płytek. RTI wymaga tylko kalibracji, dlatego to ono jest ścieżką do produktu. Model może je potem douczać na miejscu.
+- Osoba **nieruchoma** daje słabszy sygnał niż poruszająca się. Cechy obejmują oba przypadki (zmiana rozkładu amplitud i ruch), ale bezruch po dłuższym czasie wymaga regularnej rekalibracji.
+- Kilka osób w różnych strefach naraz to trudniejszy problem: potrzeba więcej łączy albo modeli liczących osoby.
+
+### Ścieżka do produktu (kolejny etap)
+
+1. **Aplikacja konfiguracyjna:** plan budynku (PNG/PDF), przeciąganie AP i ESP32, wybór ich roli, skala w metrach. Zapisuje `layout.json` (format jak wyżej: `nodes`, `zones`).
+2. **Kalibracja pustego budynku** (np. w nocy) dla każdego łącza. Dalej działa RTI bez trenowania.
+3. **Panel ochrony:** czyta stan (`live_state.json`, w produkcie API lub WebSocket), pokazuje mapę z obecnością i alarmami (zgromadzenie, obecność w strefie zamkniętej, osoby pozostałe w budynku podczas ewakuacji).
+4. **Sprzęt:** zamiast ESP32 punkty dostępowe z obsługą CSI. Obsługę CSI w AP opisuje standard IEEE 802.11bf (WLAN Sensing).
 
 ### Przekazanie projektu innej osobie
 
@@ -325,8 +333,13 @@ tar -xzf esp_workshop_*.tar.gz && cd esp_workshop
 ./esp.sh build ap|sta|passive     tylko kompilacja (.bin trafiają też do firmware/<rola>/)
 ./esp.sh monitor [-p PORT]        monitor (Ctrl+] wychodzi)
 ./esp.sh capture [-p PORT] [-o plik.csv] [-t sekundy]
-./esp.sh record [-p PORT] [-- --duration 10 --reps 3 --person X --auto]
-./esp.sh analyze [data/<sesja>] [-- --window 2 --step 0.5]
+./esp.sh layout [use 2tx_1rx|1tx_2rx]   układ płytek + rysunek
+./esp.sh register [-p PORT] | assign TX1 <MAC>   przypisanie MAC do węzła
+./esp.sh record [-- --session X --person Y --duration 20 --reps 5 --labels ... --rx RX1=PORT]
+./esp.sh analyze [data/<sesja>]          wykresy + dataset.npz
+./esp.sh train [data/<sesja>] [-- --by person]   model stref
+./esp.sh live [-- --model M | --calib SESJA | --calib-time 15]   mapa na żywo
+./esp.sh sim [-- serve | session --out data/sym]   symulator
 ./esp.sh menuconfig ap|sta        ręczna konfiguracja (nadpisywana przy zmianie csi.conf)
 ./esp.sh clean ap|sta             idf.py fullclean + reset sdkconfig
 ./esp.sh erase [-p PORT]          wyczyszczenie całego flasha

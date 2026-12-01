@@ -1,0 +1,44 @@
+{
+  "_opis": "ZALECANY: 2 nadajniki (active_sta, na powerbankach) + 1 odbiornik (active_ap, USB). Jeden kabel do laptopa, 2 łącza: TX1>RX1, TX2>RX1.",
+  "room": {
+    "name": "Sala demo",
+    "width_m": 6.0,
+    "height_m": 4.0
+  },
+  "nodes": [
+    {
+      "id": "RX1",
+      "role": "ap",
+      "x": 0.0,
+      "y": 2.0,
+      "mac": null,
+      "port": null
+    },
+    {
+      "id": "TX1",
+      "role": "sta",
+      "x": 6.0,
+      "y": 0.3,
+      "mac": null
+    },
+    {
+      "id": "TX2",
+      "role": "sta",
+      "x": 6.0,
+      "y": 3.7,
+      "mac": null
+    }
+  ],
+  "zones": {
+    "grid": {
+      "cols": 3,
+      "rows": 2
+    }
+  },
+  "live": {
+    "window_s": 2.0,
+    "fresnel_width_m": 0.6,
+    "presence_threshold": 3.0,
+    "crowd_factor": 2.5
+  }
+}

@@ -9,8 +9,17 @@
 #   ./esp.sh build ap|sta|passive    tylko kompilacja
 #   ./esp.sh monitor  [-p PORT]      podgląd portu szeregowego (Ctrl+] wychodzi)
 #   ./esp.sh capture  [-p PORT] [-o plik.csv] [-t sekundy]   zapis CSI do CSV
-#   ./esp.sh record   [-p PORT] [-- opcje]  sesja nagrań z etykietami (siedzi/stoi/skacze…)
-#   ./esp.sh analyze  data/<sesja> [-- opcje]  wykresy + dataset.npz do ML
+#
+#   LOKALIZACJA (układ płytek w layout.json):
+#   ./esp.sh layout                  pokaż układ + rysunek layout.png
+#   ./esp.sh layout use 1tx_2rx      wybierz szablon z layouts/ (2tx_1rx | 1tx_2rx)
+#   ./esp.sh register [-p PORT]      zapisz MAC podłączonej płytki do węzła (robi to też flash)
+#   ./esp.sh assign TX1 AA:BB:..     ręczne przypisanie MAC do węzła
+#   ./esp.sh record   [-- opcje]     nagrania z etykietami stref (wszystkie odbiorniki naraz)
+#   ./esp.sh analyze  [data/<sesja>] wykresy diagnostyczne + dataset.npz
+#   ./esp.sh train    [data/<sesja>] trening modelu stref -> model.joblib
+#   ./esp.sh live     [-- opcje]     mapa na żywo (--model data/<sesja>/model.joblib)
+#   ./esp.sh sim      [-- opcje]     symulator płytek (testy bez sprzętu)
 #   ./esp.sh menuconfig ap|sta|passive  ręczna konfiguracja (zaawansowane)
 #   ./esp.sh erase    [-p PORT]      czyszczenie całej pamięci flash
 #   ./esp.sh ports                   lista wykrytych płytek
@@ -47,6 +56,7 @@ load_conf() {
   : "${WIFI_SSID:?brak WIFI_SSID w csi.conf}" "${WIFI_PASSWORD:?brak WIFI_PASSWORD}"
   WIFI_CHANNEL="${WIFI_CHANNEL:-6}"; PACKET_RATE="${PACKET_RATE:-50}"
   CONSOLE_BAUD="${CONSOLE_BAUD:-921600}"; FLASH_BAUD="${FLASH_BAUD:-460800}"
+  LAYOUT="${LAYOUT:-layout.json}"; [[ "$LAYOUT" == /* ]] || LAYOUT="$ROOT/$LAYOUT"
   (( ${#WIFI_PASSWORD} >= 8 )) || die "WIFI_PASSWORD musi mieć min. 8 znaków"
   (( WIFI_CHANNEL >= 1 && WIFI_CHANNEL <= 13 )) || die "WIFI_CHANNEL musi być 1-13"
   (( PACKET_RATE >= 1 && PACKET_RATE <= 1000 )) || die "PACKET_RATE musi być 1-1000"
@@ -105,7 +115,11 @@ write_defaults() {
       echo "CONFIG_ESP_WIFI_SSID=\"$WIFI_SSID\""
       echo "CONFIG_ESP_WIFI_PASSWORD=\"$WIFI_PASSWORD\""
     fi
-    [[ "$role" == "sta" ]] && echo "CONFIG_PACKET_RATE=$PACKET_RATE"
+    if [[ "$role" == "sta" ]]; then
+      echo "CONFIG_PACKET_RATE=$PACKET_RATE"
+      if [[ "${TX_LEGACY_RATE:-1}" == "1" ]]; then echo "CONFIG_TX_LEGACY_RATE=y"
+      else echo "# CONFIG_TX_LEGACY_RATE is not set"; fi
+    fi
     if [[ "$collect" == "y" ]]; then
       echo "CONFIG_SHOULD_COLLECT_CSI=y"
       echo "CONFIG_SHOULD_COLLECT_ONLY_LLTF=y"
@@ -140,9 +154,25 @@ EOF
   mv "$f.tmp" "$f"
 }
 
+# Łatki esp_workshop na ESP32-CSI-Tool (patches/*.patch) — nakładane raz, idempotentnie
+apply_patches() {
+  local p
+  for p in "$ROOT"/patches/*.patch; do
+    [[ -f "$p" ]] || continue
+    if git -C "$CSI_TOOL" apply --reverse --check "$p" >/dev/null 2>&1; then
+      continue  # już nałożona
+    elif git -C "$CSI_TOOL" apply --check "$p" >/dev/null 2>&1; then
+      git -C "$CSI_TOOL" apply "$p" && info "Nałożono łatkę $(basename "$p")"
+    else
+      warn "Łatka $(basename "$p") nie pasuje do ESP32-CSI-Tool (inna wersja repo?) — pomijam"
+    fi
+  done
+}
+
 do_build() {
   local dir; dir="$(role_dir "$1")"
   load_conf; load_idf
+  apply_patches
   write_defaults "$1"
   local cache="$dir/build/CMakeCache.txt"
   if [[ -f "$cache" ]] && ! grep -qx "CMAKE_HOME_DIRECTORY:INTERNAL=$dir" "$cache"; then
@@ -241,6 +271,11 @@ do_flash() {
   ( cd "$dir" && idf.py -p "$PORT" -b "$FLASH_BAUD" flash ) \
     || die "Wgrywanie nie powiodło się. Przytrzymaj BOOT, zmień kabel lub ustaw FLASH_BAUD=115200 w csi.conf"
   ok "Wgrano $(role_label "$role") na $PORT"
+  if [[ -f "$LAYOUT" ]] && (( ! YES )); then
+    ensure_venv
+    "$VPY" "$ROOT/tools/layout_tool.py" --layout "$LAYOUT" register --port "$PORT" --role "$(role_name "$role")" \
+      || warn "Nie zapisano MAC (możesz później: ./esp.sh register -p $PORT)"
+  fi
   if (( MONITOR )); then do_monitor "$role"; fi
 }
 
@@ -263,27 +298,87 @@ do_capture() {
   python "$ROOT/tools/csi_capture.py" -p "$PORT" -b "$CONSOLE_BAUD" -o "$out" ${DURATION:+-t "$DURATION"}
 }
 
+# --- Python do danych (.venv): nagrywanie, analiza, trening, mapa ----------
+VPY="$ROOT/.venv/bin/python"
+ensure_venv() {
+  if ! "$VPY" -c "import numpy, matplotlib, sklearn, serial, esptool" >/dev/null 2>&1; then
+    info "Przygotowuję .venv (numpy, matplotlib, scikit-learn, pyserial, esptool)"
+    [[ -x "$VPY" ]] || { rm -rf "$ROOT/.venv"; python3.12 -m venv "$ROOT/.venv" 2>/dev/null || python3 -m venv "$ROOT/.venv"; }
+    "$ROOT/.venv/bin/pip" install -q numpy pandas matplotlib pyserial esptool scikit-learn joblib
+  fi
+}
+
+rx_args() {  # -p PORT przy jednym odbiorniku -> --rx <ID>=PORT
+  RXARGS=()
+  if [[ -n "$PORT" ]]; then
+    local first; first="$("$VPY" -c "import sys,json; d=json.load(open(sys.argv[1])); print(next(n['id'] for n in d['nodes'] if n['role'] in ('ap','passive')))" "$LAYOUT")"
+    RXARGS=(--rx "$first=$PORT")
+  fi
+}
+
+last_session() {
+  local s; s="$(ls -td "$ROOT"/data/*/ 2>/dev/null | head -1)"
+  [[ -n "$s" ]] || die "Brak sesji w data/ — najpierw ./esp.sh record"
+  info "Sesja: $s" >&2; echo "${s%/}"
+}
+
 do_record() {
-  load_conf; load_idf; choose_port; port_busy_check
+  load_conf; ensure_venv; rx_args
+  [[ -f "$LAYOUT" ]] || die "Brak $LAYOUT — ./esp.sh layout use 2tx_1rx"
   WIFI_CHANNEL="$WIFI_CHANNEL" PACKET_RATE="$PACKET_RATE" WIFI_SSID="$WIFI_SSID" \
-    python "$ROOT/tools/csi_record.py" -p "$PORT" -b "$CONSOLE_BAUD" --data "$ROOT/data" "${EXTRA[@]+"${EXTRA[@]}"}"
+    "$VPY" "$ROOT/tools/csi_record.py" --layout "$LAYOUT" -b "$CONSOLE_BAUD" --data "$ROOT/data" \
+    "${RXARGS[@]+"${RXARGS[@]}"}" "${EXTRA[@]+"${EXTRA[@]}"}"
 }
 
 do_analyze() {
-  local sess="${ROLE:-}"
-  if [[ -z "$sess" ]]; then
-    sess="$(ls -td "$ROOT"/data/*/ 2>/dev/null | head -1)"
-    [[ -n "$sess" ]] || die "Brak sesji w data/ — najpierw ./esp.sh record"
-    info "Ostatnia sesja: $sess"
+  ensure_venv
+  local sess="${ROLE:-}"; [[ -n "$sess" ]] || sess="$(last_session)"
+  "$VPY" "$ROOT/tools/csi_dataset.py" "$sess" "${EXTRA[@]+"${EXTRA[@]}"}"
+}
+
+do_train() {
+  ensure_venv
+  local sess="${ROLE:-}"; [[ -n "$sess" ]] || sess="$(last_session)"
+  "$VPY" "$ROOT/tools/train_zones.py" "$sess" "${EXTRA[@]+"${EXTRA[@]}"}"
+}
+
+do_live() {
+  load_conf; ensure_venv; rx_args
+  local extra=("${EXTRA[@]+"${EXTRA[@]}"}")
+  # bez --model/--calib: weź model z ostatniej sesji, jeśli jest
+  if [[ " ${extra[*]-} " != *" --model "* && " ${extra[*]-} " != *" --calib "* ]]; then
+    local m; m="$(ls -t "$ROOT"/data/*/model.joblib 2>/dev/null | head -1 || true)"
+    if [[ -n "$m" ]] && confirm "Użyć modelu $m?"; then extra+=(--model "$m"); fi
   fi
-  local py="$ROOT/.venv/bin/python"
-  if ! "$py" -c "import numpy, matplotlib" >/dev/null 2>&1; then
-    info "Tworzę .venv do analizy (numpy, pandas, matplotlib)"
-    rm -rf "$ROOT/.venv"
-    python3.12 -m venv "$ROOT/.venv" 2>/dev/null || python3 -m venv "$ROOT/.venv"
-    "$ROOT/.venv/bin/pip" install -q numpy pandas matplotlib pyserial
+  "$VPY" "$ROOT/tools/live_map.py" --layout "$LAYOUT" -b "$CONSOLE_BAUD" --state-out "$ROOT/live_state.json" \
+    "${RXARGS[@]+"${RXARGS[@]}"}" "${extra[@]+"${extra[@]}"}"
+}
+
+do_layout() {
+  load_conf; ensure_venv
+  if [[ "${ROLE:-}" == "use" ]]; then
+    local t="${EXTRA[0]:-}"; [[ -n "$t" ]] || die "Podaj szablon: ./esp.sh layout use 2tx_1rx|1tx_2rx"
+    [[ -f "$t" ]] || t="$ROOT/layouts/${t%.json}.json"
+    "$VPY" "$ROOT/tools/layout_tool.py" --layout "$LAYOUT" use "$t"
   fi
-  "$py" "$ROOT/tools/csi_dataset.py" "$sess" "${EXTRA[@]+"${EXTRA[@]}"}"
+  "$VPY" "$ROOT/tools/layout_tool.py" --layout "$LAYOUT" show
+}
+
+do_register() {
+  load_conf; ensure_venv; choose_port; port_busy_check
+  "$VPY" "$ROOT/tools/layout_tool.py" --layout "$LAYOUT" register --port "$PORT" ${ROLE:+--node "$ROLE"}
+}
+
+do_assign() {
+  load_conf; ensure_venv
+  [[ -n "${ROLE:-}" && -n "${EXTRA[0]:-}" ]] || die "Użycie: ./esp.sh assign TX1 AA:BB:CC:DD:EE:FF"
+  "$VPY" "$ROOT/tools/layout_tool.py" --layout "$LAYOUT" assign "$ROLE" "${EXTRA[0]}"
+}
+
+do_sim() {
+  load_conf; ensure_venv
+  local a=("${EXTRA[@]+"${EXTRA[@]}"}"); [[ ${#a[@]} -gt 0 ]] || a=(serve --loop)
+  "$VPY" "$ROOT/tools/csi_simulator.py" --layout "$LAYOUT" "${a[@]}"
 }
 
 do_pack() {
@@ -387,13 +482,19 @@ menu() {
   load_conf
   echo
   echo "${B}ESP32 CSI — wgrywanie płytek${N}   (SSID=$WIFI_SSID, kanał=$WIFI_CHANNEL, rate=$PACKET_RATE/s)"
-  echo "  1) Wgraj ODBIORNIK  (active_ap)  — podłączony do komputera, zbiera CSI"
+  echo "  ${B}Płytki${N}"
+  echo "  1) Wgraj ODBIORNIK  (active_ap)  — USB do komputera, zbiera CSI"
   echo "  2) Wgraj NADAJNIK   (active_sta) — może być na powerbanku"
-  echo "  3) Wgraj PASYWNY    (passive)"
+  echo "  3) Wgraj PASYWNY    (passive)    — drugi odbiornik w układzie 1tx_2rx"
   echo "  4) Monitor portu szeregowego"
-  echo "  5) Zapisz CSI do pliku CSV"
-  echo "  r) NAGRYWANIE SESJI z etykietami (siedzi/stoi/skacze/biega…)"
-  echo "  a) Analiza ostatniej sesji (wykresy + dataset.npz)"
+  echo "  5) Zapisz surowe CSI do pliku CSV"
+  echo "  ${B}Lokalizacja${N}  (układ: ${LAYOUT#$ROOT/})"
+  echo "  l) Pokaż układ płytek (layout.png)"
+  echo "  r) Nagrywanie stref (dane treningowe)"
+  echo "  a) Analiza ostatniej sesji"
+  echo "  t) Trening modelu stref"
+  echo "  m) MAPA NA ŻYWO"
+  echo "  ${B}Inne${N}"
   echo "  6) Lista płytek"
   echo "  7) Skan kanałów WiFi"
   echo "  8) Wyczyść flash płytki"
@@ -406,8 +507,11 @@ menu() {
     3) confirm "Otworzyć monitor po wgraniu?" && MONITOR=1; do_flash passive ;;
     4) do_monitor ap ;;
     5) do_capture ;;
+    l|L) do_layout ;;
     r|R) do_record ;;
     a|A) do_analyze ;;
+    t|T) do_train ;;
+    m|M) do_live ;;
     6) do_ports ;;
     7) do_scan ;;
     8) do_erase ;;
@@ -433,7 +537,7 @@ while [[ $# -gt 0 ]]; do
     -h|--help) usage; exit 0 ;;
     --) shift; EXTRA=("$@"); break ;;
     -*) die "Nieznana opcja $1 (opcje dla record/analyze podaj po --)" ;;
-    *) ROLE="$1"; shift ;;
+    *) if [[ -z "$ROLE" ]]; then ROLE="$1"; else EXTRA+=("$1"); fi; shift ;;
   esac
 done
 
@@ -446,6 +550,12 @@ case "$CMD" in
   monitor)    do_monitor "${ROLE:-ap}" ;;
   capture)    do_capture ;;
   record)     do_record ;;
+  train)      do_train ;;
+  live)       do_live ;;
+  layout)     do_layout ;;
+  register)   do_register ;;
+  assign)     do_assign ;;
+  sim)        do_sim ;;
   pack)       do_pack ;;
   analyze)    do_analyze ;;
   menuconfig) need_role; do_menuconfig "$ROLE" ;;

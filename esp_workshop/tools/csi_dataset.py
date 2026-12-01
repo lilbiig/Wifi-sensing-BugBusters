@@ -1,259 +1,252 @@
 #!/usr/bin/env python3
-"""Wczytanie nagrań z ./esp.sh record -> amplitudy CSI, wykresy kontrolne, okna do ML.
+"""Sesja nagrań -> łącza, okna, cechy, wykresy diagnostyczne, dataset.npz.
 
-    ./esp.sh analyze data/<sesja>                 # podsumowanie + wykresy + dataset.npz
-    ./esp.sh analyze data/<sesja> -- --window 3 --step 1 --fs 50
+    ./esp.sh analyze data/<sesja>          (opcje po --: --window 2 --step 0.5 --fs 30 --trim 2)
 
-Jako biblioteka (np. w notebooku):
-    import sys; sys.path.insert(0, "tools")
-    from csi_dataset import load_session, make_windows
-    recs = load_session("data/20261201_1400")
-    X, y, groups, meta = make_windows(recs, fs=50, window=2.0, step=0.5)
-
-Format surowy ESP32-CSI-Tool (LLTF): 128 liczb = 64 podnośne × (urojona, rzeczywista).
-Kolejność podnośnych: 0..31, -32..-1. Podnośne zerowe (DC i pasma ochronne) są
-wykrywane automatycznie i odrzucane (maska `keep`).
+Biblioteka:
+    from csi_dataset import load_session, build_dataset
+    S = load_session("data/sala1")              # nagrania + łącza + baza z "pusty"
+    D = build_dataset(S, window=2, step=0.5)    # D["X"] cechy, D["y"], D["groups"], D["reps"], D["persons"]
 """
 import argparse
 import csv
 import glob
 import json
 import os
-import re
 import sys
 
 import numpy as np
 
-ARR_RE = re.compile(r"\[([^\]]*)\]")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from csi_common import ARR_RE  # noqa: E402
+from csi_features import (active_mask, calib_stats, link_metrics, resample,  # noqa: E402
+                          window_features)
+
+EMPTY = "pusty"
 
 
 # ---------------------------------------------------------------- wczytywanie
-def parse_csi_array(s, n_vals=128):
-    m = ARR_RE.search(s)
-    if not m:
-        return None
-    v = np.array(m.group(1).split(), dtype=np.int16)
-    if len(v) < n_vals:
-        return None
-    return v[:n_vals]
-
-
 def load_recording(path):
-    """Zwraca dict: t [N], amp [N,64], phase [N,64], rssi [N], label, person, rep, file."""
-    ts, raws, rssi, macs = [], [], [], []
+    """{label, person, rep, file, links: {link: {t, amp [N,64], rssi}}}. Obsługuje też stary format (bez rx/link)."""
+    per = {}
     label = person = rep = None
     with open(path, newline="") as f:
         r = csv.reader(f)
-        header = next(r)
-        i_t, i_rssi, i_mac = header.index("pc_time"), header.index("rssi"), header.index("mac")
-        i_lab, i_per, i_rep = header.index("label"), header.index("person"), header.index("rep")
+        h = next(r)
+        ix = {k: h.index(k) for k in ("pc_time", "label", "person", "rep", "mac", "rssi")}
+        i_link = h.index("link") if "link" in h else None
         for row in r:
-            if len(row) <= i_rssi:
+            if len(row) <= ix["rssi"]:
                 continue
-            raw = parse_csi_array(row[-1])
-            if raw is None:
+            m = ARR_RE.search(row[-1])
+            if not m:
                 continue
-            ts.append(float(row[i_t]))
-            rssi.append(int(row[i_rssi]))
-            macs.append(row[i_mac])
-            raws.append(raw)
-            label, person, rep = row[i_lab], row[i_per], int(row[i_rep])
-    if not raws:
-        return None
-    raw = np.stack(raws).astype(np.float32)
-    imag, real = raw[:, 0::2], raw[:, 1::2]
-    return {
-        "file": path, "label": label, "person": person, "rep": rep,
-        "t": np.array(ts) - ts[0], "amp": np.hypot(imag, real), "phase": np.arctan2(imag, real),
-        "rssi": np.array(rssi, dtype=np.float32), "mac": np.array(macs),
-    }
+            v = m.group(1).split()
+            if len(v) < 128:
+                continue
+            lk = row[i_link] if i_link is not None else f"{row[ix['mac']]}>RX"
+            d = per.setdefault(lk, ([], [], []))
+            d[0].append(float(row[ix["pc_time"]])); d[1].append(v[:128]); d[2].append(int(row[ix["rssi"]]))
+            label, person, rep = row[ix["label"]], row[ix["person"]], int(row[ix["rep"]])
+    links = {}
+    for lk, (t, raw, rssi) in per.items():
+        a = np.array(raw, dtype=np.float32)
+        links[lk] = {"t": np.array(t), "amp": np.hypot(a[:, 0::2], a[:, 1::2]), "rssi": np.array(rssi, np.float32)}
+    return {"file": path, "label": label, "person": person, "rep": rep, "links": links} if links else None
 
 
-def filter_mac(rec, mac):
-    """Zostawia tylko pakiety od naszego nadajnika (inne urządzenia na kanale = szum)."""
-    m = rec["mac"] == mac
-    if m.all():
-        return rec
-    if m.sum() < 2:
-        return None
-    out = {k: (v[m] if isinstance(v, np.ndarray) and len(v) == len(m) else v) for k, v in rec.items()}
-    out["t"] = out["t"] - out["t"][0]
-    return out
-
-
-def load_session(sess_dir, mac="auto", verbose=False):
-    """mac="auto": zostaw tylko najczęstszy MAC w sesji (nasz nadajnik); None: bez filtra."""
+def load_session(sess_dir, links=None, min_rate=5.0, verbose=False):
     files = sorted(glob.glob(os.path.join(sess_dir, "*", "*.csv")))
     recs = [r for r in (load_recording(f) for f in files) if r is not None]
     if not recs:
         raise SystemExit(f"Brak nagrań w {sess_dir}")
-    if mac:
-        allm, cnt = np.unique(np.concatenate([r["mac"] for r in recs]), return_counts=True)
-        if mac == "auto":
-            mac = allm[cnt.argmax()]
-        if verbose:
-            print("Nadawcy w sesji: " + ", ".join(f"{m}={c}" for m, c in sorted(zip(allm, cnt), key=lambda x: -x[1])))
-            print(f"Używam tylko: {mac}" + ("" if len(allm) == 1 else f"  (odrzucono {cnt.sum() - cnt[allm == mac].sum()} obcych pakietów)"))
-        recs = [r for r in (filter_mac(r, mac) for r in recs) if r is not None]
-    return recs
+    meta = {}
+    mp = os.path.join(sess_dir, "session.json")
+    if os.path.exists(mp):
+        meta = json.load(open(mp))
+
+    def rate(rec, l):
+        d = rec["links"].get(l)
+        return len(d["t"]) / max(d["t"][-1] - d["t"][0], 1e-6) if d is not None and len(d["t"]) > 1 else 0
+
+    if links is None:
+        links = meta.get("links")
+    if not links:  # łącza obecne (z sensowną liczbą pakietów) we wszystkich nagraniach
+        cand = set.intersection(*(set(r["links"]) for r in recs))
+        links = sorted(l for l in cand if np.median([rate(r, l) for r in recs]) >= min_rate)
+    bad = [r for r in recs if any(rate(r, l) < 2 for l in links)]
+    if bad and verbose:
+        print(f"! Pomijam {len(bad)} nagrań bez danych z któregoś łącza: " +
+              ", ".join(os.path.basename(r["file"]) for r in bad[:5]) + (" …" if len(bad) > 5 else ""))
+    recs = [r for r in recs if r not in bad]
+    if not recs or not links:
+        raise SystemExit("Brak nagrań z kompletem łączy.")
+    masks = {l: active_mask(np.concatenate([r["links"][l]["amp"] for r in recs])) for l in links}
+    S = {"dir": sess_dir, "recs": recs, "links": links, "masks": masks, "meta": meta}
+    S["base"] = baseline(S)
+    return S
 
 
-def active_subcarriers(recs, thresh=0.5):
-    """Maska podnośnych z niezerową średnią amplitudą (odrzuca DC i guard)."""
-    mean = np.concatenate([r["amp"] for r in recs]).mean(axis=0)
-    return mean > thresh
+def baseline(S, fs=30, window=2.0):
+    """Średnia amplituda pustego pokoju per łącze + statystyki do z-score.
+    Bez nagrań 'pusty' -> średnia ze wszystkiego (gorzej, ale działa)."""
+    empt = [r for r in S["recs"] if r["label"] == EMPTY] or S["recs"]
+    if all(r["label"] != EMPTY for r in S["recs"]):
+        print("! Brak nagrań 'pusty' — baza liczona ze wszystkich nagrań. Nagraj pusty pokój!")
+    base = {}
+    for l in S["links"]:
+        m = S["masks"][l]
+        mean = np.concatenate([r["links"][l]["amp"][:, m] for r in empt]).mean(axis=0)
+        mets = []
+        for r in empt:
+            for w in rec_windows(r, [l], {l: m}, fs, window, window / 2, trim=0.5):
+                _, sh, mo = link_metrics(w[l], mean)
+                mets.append((sh, mo))
+        base[l] = {"mean": mean, "cal": calib_stats(mets) if mets else
+                   {"shift_mu": 0, "shift_sd": 1, "motion_mu": 0, "motion_sd": 1}}
+    return base
 
 
-# ---------------------------------------------------------------- przetwarzanie
-def resample(rec, fs, keep):
-    """Interpolacja do równego kroku 1/fs (pakiety przychodzą nierówno)."""
-    t = rec["t"]
-    tn = np.arange(0, t[-1], 1 / fs)
-    a = rec["amp"][:, keep]
-    out = np.empty((len(tn), a.shape[1]), dtype=np.float32)
-    for j in range(a.shape[1]):
-        out[:, j] = np.interp(tn, t, a[:, j])
-    return tn, out
+# ---------------------------------------------------------------- okna
+def rec_windows(rec, links, masks, fs, window, step, trim):
+    """Okna z WSPÓLNEJ siatki czasu dla wszystkich łączy. Zwraca listę {link: [W,S]}."""
+    t0 = max(rec["links"][l]["t"][0] for l in links) + trim
+    t1 = min(rec["links"][l]["t"][-1] for l in links) - trim
+    if t1 - t0 < window:
+        return []
+    grid = np.arange(t0, t1, 1 / fs)
+    res = {l: resample(rec["links"][l]["t"], rec["links"][l]["amp"][:, masks[l]], grid) for l in links}
+    W, St = int(window * fs), max(1, int(step * fs))
+    return [{l: res[l][s:s + W] for l in links} for s in range(0, len(grid) - W + 1, St)]
 
 
-def motion_signal(amp, fs, win_s=0.5):
-    """Prosty wskaźnik ruchu: odchylenie std amplitudy w przesuwnym oknie, uśrednione po podnośnych."""
-    w = max(2, int(win_s * fs))
-    if len(amp) < w:
-        return np.zeros(len(amp))
-    c = np.cumsum(np.vstack([np.zeros((1, amp.shape[1])), amp]), axis=0)
-    c2 = np.cumsum(np.vstack([np.zeros((1, amp.shape[1])), amp ** 2]), axis=0)
-    m = (c[w:] - c[:-w]) / w
-    v = (c2[w:] - c2[:-w]) / w - m ** 2
-    s = np.sqrt(np.clip(v, 0, None)).mean(axis=1)
-    return np.concatenate([np.full(w - 1, s[0]), s])
-
-
-def make_windows(recs, fs=50, window=2.0, step=0.5, trim=1.0, keep=None):
-    """Tnie każde nagranie na okna. Zwraca X [n, window*fs, n_sub], y [n] (str),
-    groups [n] (indeks nagrania — do podziału train/test bez przecieków), meta (list dict)."""
-    keep = active_subcarriers(recs) if keep is None else keep
-    W, S = int(window * fs), int(step * fs)
-    X, y, groups, meta = [], [], [], []
-    for gi, rec in enumerate(recs):
-        _, a = resample(rec, fs, keep)
-        a = a[int(trim * fs): len(a) - int(trim * fs)]  # obetnij wejście/wyjście z aktywności
-        for s in range(0, len(a) - W + 1, S):
-            X.append(a[s:s + W]); y.append(rec["label"]); groups.append(gi)
-        meta.append({"file": rec["file"], "label": rec["label"], "person": rec["person"], "rep": rec["rep"]})
+def build_dataset(S, fs=30, window=2.0, step=0.5, trim=2.0):
+    X, y, groups, reps, persons = [], [], [], [], []
+    for gi, rec in enumerate(S["recs"]):
+        for w in rec_windows(rec, S["links"], S["masks"], fs, window, step, trim):
+            X.append(window_features(w, S["links"], S["base"]))
+            y.append(rec["label"]); groups.append(gi); reps.append(rec["rep"]); persons.append(rec["person"])
     if not X:
         raise SystemExit("Za krótkie nagrania na zadane okno — zmniejsz --window/--trim")
-    return np.stack(X), np.array(y), np.array(groups), meta
+    return {"X": np.stack(X), "y": np.array(y), "groups": np.array(groups), "reps": np.array(reps),
+            "persons": np.array(persons), "fs": fs, "window": window, "step": step, "trim": trim}
 
 
-# ---------------------------------------------------------------- raport
-def summarize(recs, keep):
-    labels = sorted({r["label"] for r in recs})
-    print(f"\nNagrań: {len(recs)}   aktywne podnośne: {keep.sum()}/{len(keep)}")
-    print(f"{'aktywność':<14}{'nagr.':>6}{'sek.':>8}{'pkt/s':>8}{'RSSI':>8}{'ruch':>8}")
-    for lab in labels:
-        rs = [r for r in recs if r["label"] == lab]
-        dur = sum(r["t"][-1] for r in rs)
-        rate = np.mean([len(r["t"]) / max(r["t"][-1], 1e-6) for r in rs])
-        rssi = np.mean([r["rssi"].mean() for r in rs])
-        mot = np.mean([np.std(r["amp"][:, keep], axis=0).mean() for r in rs])
-        print(f"{lab:<14}{len(rs):>6}{dur:>8.1f}{rate:>8.1f}{rssi:>8.1f}{mot:>8.2f}")
-    low = [r for r in recs if len(r["t"]) / max(r["t"][-1], 1e-6) < 10]
-    if low:
-        print(f"\n! {len(low)} nagrań ma < 10 pkt/s — rozważ powtórzenie: "
-              + ", ".join(os.path.basename(r['file']) for r in low))
+def link_scores_by_label(S, fs=30, window=2.0):
+    """Średni wynik zaburzenia każdego łącza dla każdej etykiety — 'co widzi które łącze'."""
+    from csi_features import link_score
+    out = {}
+    for rec in S["recs"]:
+        for w in rec_windows(rec, S["links"], S["masks"], fs, window, window / 2, trim=1.0):
+            for l in S["links"]:
+                _, sh, mo = link_metrics(w[l], S["base"][l]["mean"])
+                out.setdefault(rec["label"], {}).setdefault(l, []).append(link_score(sh, mo, S["base"][l]["cal"]))
+    return {lab: {l: float(np.mean(v)) for l, v in d.items()} for lab, d in out.items()}
 
 
-def plot(recs, keep, out_dir, fs):
+# ---------------------------------------------------------------- raport + wykresy
+def summarize(S):
+    labs = sorted({r["label"] for r in S["recs"]})
+    print(f"\nNagrań: {len(S['recs'])}   łącza: {', '.join(S['links'])}   "
+          f"osoby: {', '.join(sorted({r['person'] for r in S['recs']}))}")
+    hdr = f"{'etykieta':<10}{'nagr.':>6}" + "".join(f"{l + ' pkt/s':>16}" for l in S["links"])
+    print(hdr)
+    for lab in labs:
+        rs = [r for r in S["recs"] if r["label"] == lab]
+        rates = [np.mean([len(r["links"][l]["t"]) / max(np.ptp(r["links"][l]["t"]), 1e-6) for r in rs])
+                 for l in S["links"]]
+        print(f"{lab:<10}{len(rs):>6}" + "".join(f"{x:>16.1f}" for x in rates))
+
+
+def plot(S, out_dir, fs=30):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    from matplotlib.patches import Rectangle
 
     os.makedirs(out_dir, exist_ok=True)
-    labels = sorted({r["label"] for r in recs})
+    scores = link_scores_by_label(S, fs)
+    labs = sorted(scores)
 
-    # 1) przegląd: heatmapa amplitudy (pierwsze nagranie każdej aktywności) + wskaźnik ruchu
-    fig, axes = plt.subplots(len(labels), 1, figsize=(12, 2.2 * len(labels)), squeeze=False)
-    vmax = np.percentile(np.concatenate([r["amp"][:, keep] for r in recs]), 99)
-    for ax, lab in zip(axes[:, 0], labels):
-        rec = next(r for r in recs if r["label"] == lab)
-        tn, a = resample(rec, fs, keep)
-        ax.imshow(a.T, aspect="auto", origin="lower", cmap="viridis", vmin=0, vmax=vmax,
-                  extent=[0, tn[-1] if len(tn) else 1, 0, a.shape[1]])
-        ax2 = ax.twinx()
-        ax2.plot(tn, motion_signal(a, fs), color="white", lw=1)
-        ax2.set_yticks([])
-        ax.set_ylabel(lab, rotation=0, ha="right", va="center", fontsize=11)
-        ax.set_yticks([])
-    axes[-1, 0].set_xlabel("czas [s]  (kolor: amplituda na podnośnych, biała linia: ruch)")
-    fig.tight_layout()
-    fig.savefig(os.path.join(out_dir, "overview.png"), dpi=110)
-    plt.close(fig)
+    # 1) macierz: etykieta × łącze
+    M = np.array([[scores[lab].get(l, 0) for l in S["links"]] for lab in labs])
+    fig, ax = plt.subplots(figsize=(2 + 1.6 * len(S["links"]), 1 + 0.45 * len(labs)))
+    im = ax.imshow(M, cmap="magma", aspect="auto")
+    ax.set_xticks(range(len(S["links"])), S["links"]); ax.set_yticks(range(len(labs)), labs)
+    for i in range(len(labs)):
+        for j in range(len(S["links"])):
+            ax.text(j, i, f"{M[i, j]:.1f}", ha="center", va="center", color="w" if M[i, j] < M.max() / 2 else "k")
+    fig.colorbar(im, label="zaburzenie łącza (z-score vs pusty)")
+    ax.set_title("Które łącze 'widzi' którą strefę")
+    fig.tight_layout(); fig.savefig(os.path.join(out_dir, "link_vs_label.png"), dpi=110); plt.close(fig)
 
-    # 2) rozkład wskaźnika ruchu per aktywność
-    fig, ax = plt.subplots(figsize=(max(6, len(labels) * 1.1), 4))
-    data = []
-    for lab in labels:
-        vals = []
-        for r in recs:
-            if r["label"] == lab:
-                _, a = resample(r, fs, keep)
-                vals.append(motion_signal(a, fs))
-        data.append(np.concatenate(vals))
-    ax.boxplot(data, showfliers=False)
-    ax.set_xticks(range(1, len(labels) + 1), labels, rotation=30)
-    ax.set_ylabel("wskaźnik ruchu")
-    ax.set_title("Czy aktywności się różnią? (im bardziej rozdzielone pudełka, tym lepiej)")
-    fig.tight_layout()
-    fig.savefig(os.path.join(out_dir, "motion_by_activity.png"), dpi=110)
-    plt.close(fig)
+    # 2) mapy stref per łącze (jeśli jest układ i etykiety to strefy)
+    lay = S["meta"].get("layout")
+    if lay:
+        from csi_common import zones_of
+        zones = {z["id"].lower(): z for z in zones_of(lay)}
+        nodes = {n["id"]: n for n in lay["nodes"]}
+        n = len(S["links"])
+        fig, axes = plt.subplots(1, n, figsize=(5.5 * n, 5.5 * lay["room"]["height_m"] / lay["room"]["width_m"] + 0.8),
+                                 squeeze=False)
+        vmax = max(1e-6, max(scores[z].get(l, 0) for z in scores if z in zones for l in S["links"]) if
+                   any(z in zones for z in scores) else 1)
+        cmap = plt.get_cmap("magma")
+        for ax, l in zip(axes[0], S["links"]):
+            for zid, z in zones.items():
+                v = scores.get(zid, {}).get(l)
+                ax.add_patch(Rectangle((z["x0"], z["y0"]), z["x1"] - z["x0"], z["y1"] - z["y0"],
+                                       color=cmap(v / vmax) if v is not None else "lightgray", ec="white"))
+                ax.text((z["x0"] + z["x1"]) / 2, (z["y0"] + z["y1"]) / 2,
+                        f"{zid.upper()}\n{v:.1f}" if v is not None else zid.upper(), ha="center", va="center",
+                        color="w" if v is not None and v < vmax * 0.6 else "k")
+            tx, rx = (nodes.get(x) for x in l.split(">"))
+            if tx and rx:
+                ax.plot([tx["x"], rx["x"]], [tx["y"], rx["y"]], color="cyan", lw=2)
+                ax.plot(tx["x"], tx["y"], "^", color="red", ms=12); ax.plot(rx["x"], rx["y"], "s", color="tab:blue", ms=12)
+            ax.set_xlim(-0.3, lay["room"]["width_m"] + 0.3); ax.set_ylim(-0.3, lay["room"]["height_m"] + 0.3)
+            ax.set_aspect("equal"); ax.set_title(f"łącze {l}")
+        fig.suptitle("Zaburzenie łącza, gdy osoba jest w danej strefie (oczekiwane: najjaśniej przy linii łącza)")
+        fig.tight_layout(); fig.savefig(os.path.join(out_dir, "zones_per_link.png"), dpi=110); plt.close(fig)
 
-    # 3) każde nagranie osobno
-    per = os.path.join(out_dir, "recordings")
-    os.makedirs(per, exist_ok=True)
-    for r in recs:
-        tn, a = resample(r, fs, keep)
-        fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 4), sharex=True, height_ratios=[3, 1])
-        ax1.imshow(a.T, aspect="auto", origin="lower", cmap="viridis", vmin=0, vmax=vmax,
-                   extent=[0, tn[-1] if len(tn) else 1, 0, a.shape[1]])
-        ax1.set_ylabel("podnośna")
-        ax1.set_title(os.path.basename(r["file"]))
-        ax2.plot(tn, motion_signal(a, fs))
-        ax2.set_ylabel("ruch"); ax2.set_xlabel("czas [s]")
-        fig.tight_layout()
-        fig.savefig(os.path.join(per, os.path.basename(r["file"]).replace(".csv", ".png")), dpi=90)
-        plt.close(fig)
+    # 3) przebieg czasowy: pierwsze nagranie każdej etykiety
+    from csi_features import link_metrics as lm
+    fig, axes = plt.subplots(len(labs), 1, figsize=(11, 1.6 * len(labs)), squeeze=False, sharex=True)
+    for ax, lab in zip(axes[:, 0], labs):
+        rec = next(r for r in S["recs"] if r["label"] == lab)
+        for l in S["links"]:
+            ws = rec_windows(rec, [l], S["masks"], fs, 1.0, 0.25, trim=0)
+            sc = [lm(w[l], S["base"][l]["mean"])[2] for w in ws]
+            ax.plot(np.arange(len(sc)) * 0.25, sc, label=l)
+        ax.set_ylabel(lab, rotation=0, ha="right")
+    axes[0, 0].legend(loc="upper right", fontsize=8)
+    axes[-1, 0].set_xlabel("czas [s]  (ruch na łączu)")
+    fig.tight_layout(); fig.savefig(os.path.join(out_dir, "timeline.png"), dpi=100); plt.close(fig)
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("session", help="katalog sesji, np. data/20261201_1400")
-    ap.add_argument("--fs", type=float, default=50, help="częstotliwość po resamplingu [Hz]")
-    ap.add_argument("--window", type=float, default=2.0, help="długość okna [s]")
-    ap.add_argument("--step", type=float, default=0.5, help="krok okna [s]")
-    ap.add_argument("--trim", type=float, default=1.0, help="odcięcie początku/końca nagrania [s]")
-    ap.add_argument("--mac", default="auto", help="MAC nadajnika (domyślnie: najczęstszy); 'all' = bez filtra")
+    ap.add_argument("session")
+    ap.add_argument("--fs", type=float, default=30)
+    ap.add_argument("--window", type=float, default=2.0)
+    ap.add_argument("--step", type=float, default=0.5)
+    ap.add_argument("--trim", type=float, default=2.0, help="odcięcie początku/końca nagrania [s] (przejście do strefy)")
     ap.add_argument("--no-plots", action="store_true")
     args = ap.parse_args()
 
-    recs = load_session(args.session, mac=None if args.mac == "all" else args.mac, verbose=True)
-    keep = active_subcarriers(recs)
-    summarize(recs, keep)
-
-    X, y, groups, meta = make_windows(recs, args.fs, args.window, args.step, args.trim, keep)
+    S = load_session(args.session, verbose=True)
+    summarize(S)
+    D = build_dataset(S, args.fs, args.window, args.step, args.trim)
     out = os.path.join(args.session, "dataset.npz")
-    np.savez_compressed(out, X=X, y=y, groups=groups, keep=keep, fs=args.fs,
-                        window=args.window, step=args.step,
-                        persons=np.array([meta[g]["person"] for g in groups]))
-    json.dump(meta, open(os.path.join(args.session, "dataset_files.json"), "w"), indent=2)
-    print(f"\nOkna: X={X.shape} (okna × próbki × podnośne), klasy: "
-          + ", ".join(f"{l}={n}" for l, n in zip(*np.unique(y, return_counts=True))))
+    np.savez_compressed(out, X=D["X"], y=D["y"], groups=D["groups"], reps=D["reps"], persons=D["persons"],
+                        links=np.array(S["links"]))
+    print(f"\nOkna: {D['X'].shape[0]} × {D['X'].shape[1]} cech; klasy: " +
+          ", ".join(f"{l}={n}" for l, n in zip(*np.unique(D["y"], return_counts=True))))
     print(f"Zapisano {out}")
-
     if not args.no_plots:
         pdir = os.path.join(args.session, "plots")
-        plot(recs, keep, pdir, args.fs)
-        print(f"Wykresy: {pdir}/overview.png, motion_by_activity.png, recordings/*.png")
+        plot(S, pdir, args.fs)
+        print(f"Wykresy: {pdir}/zones_per_link.png, link_vs_label.png, timeline.png")
 
 
 if __name__ == "__main__":

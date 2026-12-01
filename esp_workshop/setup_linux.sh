@@ -76,7 +76,7 @@ if [[ ! -x "$ROOT/.venv/bin/python" ]] || ! "$ROOT/.venv/bin/python" -c "import 
   info "Tworzę .venv do analizy"
   rm -rf "$ROOT/.venv"
   python3 -m venv "$ROOT/.venv"
-  "$ROOT/.venv/bin/pip" install -q numpy pandas matplotlib pyserial
+  "$ROOT/.venv/bin/pip" install -q numpy pandas matplotlib pyserial esptool scikit-learn joblib
 fi
 
 chmod +x "$ROOT/esp.sh" "$ROOT"/setup_*.sh

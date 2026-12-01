@@ -69,7 +69,7 @@ if ! "$ROOT/.venv/bin/python" -c "import numpy" >/dev/null 2>&1; then
   info "Tworzę .venv do analizy"
   PYA="$(command -v python3.12 || command -v python3)"
   "$PYA" -m venv "$ROOT/.venv"
-  "$ROOT/.venv/bin/pip" install -q numpy pandas matplotlib pyserial
+  "$ROOT/.venv/bin/pip" install -q numpy pandas matplotlib pyserial esptool scikit-learn joblib
 fi
 
 chmod +x "$ROOT/esp.sh"
