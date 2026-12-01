@@ -46,7 +46,7 @@ sali już nie pasowała.
 ```
 
 Panel otwiera się sam pod `http://127.0.0.1:8000` (`--panel 8080`: inny port, `--bez-przegladarki`: bez otwierania).
-Obraz z kamery laptopa (przycisk „Włącz kamerę”) jest pokazany w sześciu blokach, każdy przypisany do jednego
+Obraz z kamery laptopa (przycisk „Włącz kamerę”) jest pokazany w siedmiu blokach, każdy przypisany do jednego
 pomieszczenia na schemacie:
 
 | kamera / pomieszczenie | scenariusz | poziom | kiedy | gaśnie |
@@ -57,6 +57,7 @@ pomieszczenia na schemacie:
 | K4 Open space | wzmożony ruch | ostrzeżenie | flaga „wzmożony ruch” | 5 s po ustaniu warunku |
 | K5 Laboratorium | anomalie | ostrzeżenie | każda nowa anomalia | po 20 s albo po potwierdzeniu |
 | K6 Korytarz | kamera kontrolna | – | nic (obraz porównawczy) | – |
+| K7 Sala konferencyjna | mapa stref z esp_workshop | – | kamera + heatmapa z nagranych zdarzeń (niżej) | – |
 
 **Alarm:** czerwona pulsująca ramka, mały znak ⚠ w nagłówku bloku, plakietka z godziną i sygnał dźwiękowy.
 **Ostrzeżenie:** tylko żółta ramka i plakietka, bez dźwięku. Potwierdzony alarm warunkowy milknie, dopóki
@@ -70,9 +71,11 @@ Z boku są też: flagi CSI, paski ruchu, energii i zmiany kanału z progami, pos
 prezentacji („Odbij kartę”, „Dym”, „Strefa” wg godzin / zamknięta / otwarta, „Wejście bez karty”,
 „Potwierdź wszystkie”) i dziennik. Panel nie potrzebuje internetu.
 
-### Mapa stref z esp_workshop (kamera K6)
+### Mapa stref z esp_workshop (kamera K7, sala konferencyjna)
 
-Okienko kamery kontrolnej K6 ma dwa dodatkowe przyciski:
+Po najechaniu na kafel K7 albo na salę konferencyjną na schemacie pojawia się przycisk **„Mapa stref ▶”**.
+Od razu otwiera okienko z nagranym obrazem kamery i heatmapą. Zwykłe kliknięcie kafla otwiera podgląd kamery
+na żywo, a pod nim dwa przyciski:
 
 * **Mapa stref (esp_workshop) – odtwórz nagranie:** obok siebie nagrany obraz z kamery i mapa sali z sektorami
   A1–C2, odtwarzane synchronicznie. Na mapie widać zaburzenie sygnału (heatmapa), węzły TX1, RX1 i RX2, strefę

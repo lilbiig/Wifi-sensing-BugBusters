@@ -19,7 +19,15 @@ header h1{font-size:19px;margin:0;font-weight:650;letter-spacing:-.01em}
 .links{color:var(--mute);font-size:13px;margin-left:auto}
 .links b{color:var(--ink);font-variant-numeric:tabular-nums}
 main{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:16px;padding:16px 20px}
-.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-content:start}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;align-content:start}
+.tile.wide{grid-column:span 2;aspect-ratio:32/10}
+.tile.st-map{border-color:var(--accent)}.st-map .badge{background:rgba(74,168,255,.2);color:var(--accent)}
+.hoverbtn{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;z-index:2;background:var(--accent);border-color:var(--accent);color:#06121f;font-size:15px;padding:10px 18px;box-shadow:0 6px 20px rgba(0,0,0,.5)}
+.tile:hover .hoverbtn,.tile:focus-within .hoverbtn{display:block}
+#plan .mapbtn{display:none;cursor:pointer}
+#plan .room:hover .mapbtn{display:inline}
+#plan .mapbtn rect{fill:#4aa8ff}
+#plan .mapbtn text{fill:#06121f;font-weight:700;pointer-events:auto}
 .tile{position:relative;background:#000;border:3px solid var(--ok);border-radius:12px;overflow:hidden;aspect-ratio:16/10;cursor:pointer}
 .tile video,.ph{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .ph{background:radial-gradient(circle at 30% 20%,#1c2430,#07090c);display:grid;place-items:center;color:var(--mute);font-size:14px}
@@ -99,8 +107,9 @@ button.rec{background:var(--alarm);border-color:var(--alarm);color:#fff}
 .mfoot{padding:10px 16px;font-size:14px;color:#c9d1db}
 .close{font-size:20px;line-height:1;width:40px;padding:0}
 @media(max-width:1200px){main{grid-template-columns:minmax(0,1fr)}aside{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}}
-@media(max-width:760px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:500px){.tiles{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:1500px){.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.tile.wide{grid-column:span 3;aspect-ratio:48/10}}
+@media(max-width:760px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.tile.wide{grid-column:span 2;aspect-ratio:16/10}}
+@media(max-width:500px){.tiles{grid-template-columns:minmax(0,1fr)}.tile.wide{grid-column:span 1}}
 </style>
 </head>
 <body>
@@ -175,10 +184,11 @@ button.rec{background:var(--alarm);border-color:var(--alarm);color:#fff}
 </div>
 <script>
 {
-const ORDER=["wejscie_karta","zadymienie","strefa_zamknieta","wzmozony_ruch","anomalie","kontrolna"];
+const ORDER=["wejscie_karta","zadymienie","strefa_zamknieta","wzmozony_ruch","anomalie","kontrolna","mapa_stref"];
+const PASSIVE={kontrolna:"ctrl",mapa_stref:"map"};
 const RECTS=[["zadymienie",2,2,116,104],["strefa_zamknieta",122,2,116,104],["anomalie",242,2,116,104],
-             ["kontrolna",2,110,356,44],["wejscie_karta",2,158,126,100],["wzmozony_ruch",132,158,226,100]];
-const COL={ok:"#36b37e",warn:"#ffb020",alarm:"#ff3b3b",ctrl:"#6b7280"};
+             ["kontrolna",2,110,356,44],["wejscie_karta",2,158,110,100],["wzmozony_ruch",116,158,124,100],["mapa_stref",244,158,114,100]];
+const COL={ok:"#36b37e",warn:"#ffb020",alarm:"#ff3b3b",ctrl:"#6b7280",map:"#4aa8ff"};
 const FLAGS=[["nikogo_nie_ma","nikogo nie ma","empty"],["ktos_jest","ktoś jest",""],["ktos_idzie","ktoś idzie",""],
   ["wiecej_niz_jedna_osoba","więcej niż 1 osoba",""],["idzie_wiecej_niz_jedna","idzie więcej niż 1",""],["wzmozony_ruch","wzmożony ruch","hot"]];
 const SIGN='<svg class="sign" viewBox="0 0 24 24"><path d="M12 2 23 21H1z" fill="#ff3b3b" stroke="#fff" stroke-width="1.5"/><rect x="11" y="8" width="2" height="7" fill="#fff"/><rect x="11" y="17" width="2" height="2" fill="#fff"/></svg>';
@@ -187,22 +197,26 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const lvl=b=>!b?"ok":b.status==="ALARM"?"alarm":b.status==="OSTRZEŻENIE"?"warn":"ok";
 let stream=null,state=null,lastAlarms=new Set(),audio=null,modalKey=null;
 
-$("tiles").innerHTML=ORDER.map((k,i)=>`<div class="tile" id="t-${k}" data-open="${k}">
+$("tiles").innerHTML=ORDER.map((k,i)=>`<div class="tile${k==="mapa_stref"?" wide":""}" id="t-${k}" data-open="${k}">
+  ${k==="mapa_stref"?'<button class="hoverbtn" data-zone="1">Mapa stref ▶ kamera + heatmapa</button>':''}
   <div class="ph">kamera wyłączona</div><video class="live" muted playsinline></video><div class="smoke"></div>
   <div class="top"><div><h2>${SIGN}<span class="cam">K${i+1}</span><span class="name"></span></h2><p></p></div><span class="badge">OK</span></div>
   <div class="bottom"><span class="detail"></span>${k==="wejscie_karta"?'<button class="small" data-act="card">Odbij kartę</button>':''}<button class="small ackbtn" data-blok="${k}" hidden>Potwierdź</button></div>
 </div>`).join("");
 $("rooms").innerHTML=RECTS.map(([k,x,y,w,h])=>{const i=ORDER.indexOf(k)+1;
   return `<g class="room" data-open="${k}" id="r-${k}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6"/>
-  <text x="${x+w/2}" y="${y+h/2-3}" text-anchor="middle" class="rname"></text><text x="${x+w/2}" y="${y+h/2+12}" text-anchor="middle" class="sub">kamera K${i}</text></g>`}).join("");
+  <text x="${x+w/2}" y="${y+h/2-3}" text-anchor="middle" class="rname"></text><text x="${x+w/2}" y="${y+h/2+12}" text-anchor="middle" class="sub">kamera K${i}</text>
+  ${k==="mapa_stref"?`<g class="mapbtn" data-zone="1"><rect x="${x+w/2-48}" y="${y+h-30}" width="96" height="22" rx="5"/><text x="${x+w/2}" y="${y+h-15}" text-anchor="middle">Mapa stref ▶</text></g>`:""}</g>`}).join("");
 
 const post=p=>fetch(p,{method:"POST"}).catch(()=>{});
 function openModal(k){modalKey=k;showLive();$("modal").classList.add("open");attach();render(state)}
 function closeModal(){modalKey=null;$("modal").classList.remove("open");zStop()}
 document.addEventListener("click",e=>{
   const b=e.target.closest("button");
+  if(b&&b.dataset.zone){openModal("mapa_stref");openZone();return}
   if(b){if(b.dataset.act==="card")post("/api/karta");if(b.dataset.blok)post("/api/potwierdz?blok="+b.dataset.blok);if(b.id==="mclose")closeModal();return}
   if(e.target===$("modal"))return closeModal();
+  if(e.target.closest("[data-zone]")){openModal("mapa_stref");openZone();return}
   const o=e.target.closest("[data-open]");if(o&&!e.target.closest(".modal"))openModal(o.dataset.open);
 });
 document.addEventListener("keydown",e=>{if(e.key==="Escape")closeModal()});
@@ -234,7 +248,7 @@ function meter(name,val,max,marks,txt){
   return `<div class="meter"><span>${name}</span><div class="track"><i style="width:${p(val||0)}%"></i>${marks.map(m=>`<b style="left:${p(m)}%"></b>`).join("")}</div><span class="v">${txt}</span></div>`;
 }
 const lg=v=>Math.log10(Math.max(1,v||1));
-function badgeText(b,k){if(k==="kontrolna")return"KONTROLNA";return b.status==="ALARM"?"ALARM "+b.od:b.status==="OSTRZEŻENIE"?"OSTRZEŻENIE "+b.od:"OK"}
+function badgeText(b,k){if(k==="kontrolna")return"KONTROLNA";if(k==="mapa_stref")return"MAPA STREF";return b.status==="ALARM"?"ALARM "+b.od:b.status==="OSTRZEŻENIE"?"OSTRZEŻENIE "+b.od:"OK"}
 function render(s){
   if(!s)return;state=s;
   $("clock").textContent=s.czas||"--:--:--";
@@ -255,10 +269,10 @@ function render(s){
   const alarms=new Set();let na=0,nw=0;
   for(const k of ORDER){
     const b=(s.bloki||{})[k];if(!b)continue;
-    const L=k==="kontrolna"?"ctrl":lvl(b);
+    const L=PASSIVE[k]||lvl(b);
     if(L==="alarm"){alarms.add(k+b.od);na++}if(L==="warn")nw++;
     const el=$("t-"+k);
-    el.className="tile st-"+L+(k==="zadymienie"&&w.dym?" dym":"");
+    el.className="tile st-"+L+(k==="mapa_stref"?" wide":"")+(k==="zadymienie"&&w.dym?" dym":"");
     el.querySelector(".name").textContent=b.pomieszczenie;
     el.querySelector("p").textContent=b.tytul;
     el.querySelector(".badge").textContent=badgeText(b,k);
@@ -273,13 +287,13 @@ function render(s){
   for(const k of alarms)if(!lastAlarms.has(k)){beep();break}
   lastAlarms=alarms;
   if(modalKey&&$("mzone").hidden){
-    const b=s.bloki[modalKey],L=modalKey==="kontrolna"?"ctrl":lvl(b);
+    const b=s.bloki[modalKey],L=PASSIVE[modalKey]||lvl(b);
     $("mtitle").textContent=`K${ORDER.indexOf(modalKey)+1} · ${b.pomieszczenie} · ${b.tytul}`;
     $("mbadge").textContent=badgeText(b,modalKey);$("mbadge").style.background=COL[L];$("mbadge").style.color=L==="warn"?"#111":"#fff";
     $("mview").style.borderColor=COL[L];
     $("mview").classList.toggle("dym",modalKey==="zadymienie"&&!!w.dym);
     $("mfoot").textContent=b.opis+(b.detail?" – "+b.detail:"");
-    $("mtools").hidden=modalKey!=="kontrolna";
+    $("mtools").hidden=modalKey!=="mapa_stref";
     const nr=s.nagrywanie,ov=$("recov");
     ov.hidden=!nr;
     if(nr){const cal=nr.sekund<nr.calib_s;ov.className="recov "+(cal?"cal":"rec");
@@ -301,7 +315,7 @@ async function loadEvents(pick){
 }
 async function openZone(pick,startAt){
   $("mlive").hidden=true;$("mzone").hidden=false;$("mbox").classList.add("zone");$("mbadge").hidden=true;
-  $("mtitle").textContent="K6 · Mapa stref (esp_workshop) – odtwarzanie nagranego zdarzenia";
+  $("mtitle").textContent="K7 · Sala konferencyjna · mapa stref (esp_workshop) – nagrane zdarzenie";
   await loadEvents(pick);
   if(startAt&&Z.doc){Z.pos=startAt;if(Z.doc.video)$("zvid").currentTime=startAt;zPlay()}
 }
@@ -391,7 +405,7 @@ async function poll(){
 poll();
 const h=location.hash.match(/^#kamera=(\w+)/);if(h&&ORDER.includes(h[1]))openModal(h[1]);
 if(location.hash.includes("autokamera"))$("cam").click();
-const hz=location.hash.match(/^#strefy=([\w.-]*)(?:&t=(\d+))?/);if(hz){openModal("kontrolna");openZone(hz[1]||undefined,+hz[2]||0)}
+const hz=location.hash.match(/^#strefy=([\w.-]*)(?:&t=(\d+))?/);if(hz){openModal("mapa_stref");openZone(hz[1]||undefined,+hz[2]||0)}
 }
 </script>
 </body>

@@ -42,9 +42,11 @@ BLOCKS = {
     "wzmozony_ruch": ("Wzmożony ruch", "Bieg, szarpanina, gwałtowny ruch"),
     "anomalie": ("Anomalie", "Niezidentyfikowane zmiany sygnału i awarie"),
     "kontrolna": ("Kamera kontrolna", "Podgląd bez detekcji"),
+    "mapa_stref": ("Mapa stref (esp_workshop)", "Kamera + heatmapa sali z sektorami (nagrane zdarzenia)"),
 }
 ROOMS = {"wejscie_karta": "Hol wejściowy", "zadymienie": "Magazyn", "strefa_zamknieta": "Serwerownia",
-         "wzmozony_ruch": "Open space", "anomalie": "Laboratorium", "kontrolna": "Korytarz"}
+         "wzmozony_ruch": "Open space", "anomalie": "Laboratorium", "kontrolna": "Korytarz",
+         "mapa_stref": "Sala konferencyjna"}
 LEVEL = {"wzmozony_ruch": "OSTRZEŻENIE", "anomalie": "OSTRZEŻENIE"}     # pozostałe: ALARM
 ACTIVE = ("ALARM", "OSTRZEŻENIE")
 
@@ -335,7 +337,8 @@ class Panel:
                     "strefa_zamknieta": ("zamknięta – " if self.zone_closed(t) else "otwarta – ") + ("ktoś jest" if present else "pusto"),
                     "wzmozony_ruch": f"energia ruchu {f.get('energy_ratio_6s') or 0:.1f}× pustej sali",
                     "anomalie": "; ".join(out.get("anomalies", [])) or "brak",
-                    "kontrolna": "obraz kontrolny – bez detekcji"}
+                    "kontrolna": "obraz kontrolny – bez detekcji",
+                    "mapa_stref": "najedź i kliknij „Mapa stref”, aby odtworzyć kamerę z heatmapą"}
             for k, b in self.blocks.items():
                 if b["status"] not in ACTIVE:
                     b["detail"] = info[k]
