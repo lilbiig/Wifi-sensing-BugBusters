@@ -2,12 +2,15 @@
 Main CLI Application (Python 3.14.7) for 2-RX ESP32 Wi-Fi CSI Sensing.
 
 Provides:
+  - `prepare-custom`: Adapt custom workshop CSVs (`*_rx1.csv` / `*_rx2.csv`) into `Model/data`
   - `prepare-shd`   : Adapt real measured SHD-HAR RAW CSVs (`front` + `side`) into `Model/data`
   - `generate-demo` : Generate realistic synthetic 1TX-2RX ESP32-CSI-Tool CSV datasets
   - `inspect`       : Parse & inspect paired RX1/RX2 CSV streams and window shapes
   - `supervised`    : Workflow 1 — Train End-to-End Small 2D CNN Classifier
   - `ssl`           : Workflow 2 — Self-Supervised Pretraining on Raw CSI + Classic Classifier
-  - `both`          : Run both workflows back-to-back and compare validation accuracy
+  - `minirocket`    : Workflow 3 — MiniROCKET Multivariate + RidgeCV Classifier
+  - `transfer`      : Workflow 4 — Transfer Learning / Fine-Tuning from a pretrained basis checkpoint
+  - `both`          : Run Supervised & SSL workflows back-to-back and compare validation accuracy
   - `predict`       : Classify a pair of RX1 & RX2 CSV files using any saved checkpoint
 """
 
@@ -29,8 +32,14 @@ from csi_fetcher import (  # noqa: E402
     load_dual_rx_dataset,
     parse_esp32_csi_csv,
 )
+from custom_data import prepare_custom_dataset  # noqa: E402
 from demo_data import generate_demo_dataset  # noqa: E402
 from shd_har_data import prepare_shd_har_dataset  # noqa: E402
+from workflow_minirocket import (  # noqa: E402
+    MiniRocketConfig,
+    predict_with_minirocket_checkpoint,
+    run_minirocket_workflow,
+)
 from workflow_ssl import (  # noqa: E402
     SSLConfig,
     predict_with_ssl_checkpoint,
@@ -40,6 +49,11 @@ from workflow_supervised import (  # noqa: E402
     SupervisedConfig,
     predict_with_supervised_checkpoint,
     run_supervised_workflow,
+)
+from workflow_transfer import (  # noqa: E402
+    TransferConfig,
+    predict_with_transfer_checkpoint,
+    run_transfer_workflow,
 )
 
 
@@ -75,6 +89,21 @@ def _build_fetch_cfg(args: argparse.Namespace) -> FetchConfig:
         include_phase=not args.amp_only,
         lltf52_only=args.lltf52_only,
         max_sessions_per_class=args.max_sessions_per_class,
+    )
+
+
+def cmd_prepare_custom(args: argparse.Namespace) -> None:
+    prepare_custom_dataset(
+        source_dirs=args.source_dir,
+        out_dir=args.data_dir,
+        classes=args.classes,
+        label_source=args.label_source,
+        tx_mac=args.tx_mac,
+        unify_mac=args.unify_mac,
+        raw_per_class=args.raw_per_class,
+        min_duration_sec=args.min_duration_sec,
+        chunk_sec=args.chunk_sec,
+        seed=args.seed,
     )
 
 
@@ -255,6 +284,60 @@ def cmd_both(args: argparse.Namespace) -> None:
     )
 
 
+def cmd_minirocket(args: argparse.Namespace) -> None:
+    fcfg = _build_fetch_cfg(args)
+    mcfg = MiniRocketConfig(
+        num_features=args.num_features,
+        max_dilations_per_kernel=args.max_dilations,
+        classifier_type=args.classifier,
+        cv_folds=args.cv_folds,
+        batch_size=args.batch_size,
+        seed=args.seed,
+    )
+    run_minirocket_workflow(
+        labeled_rx1_dir=args.rx1_dir,
+        labeled_rx2_dir=args.rx2_dir,
+        checkpoint_path=args.checkpoint,
+        fetch_cfg=fcfg,
+        mr_cfg=mcfg,
+    )
+
+
+def cmd_transfer(args: argparse.Namespace) -> None:
+    basis_path: Path = args.basis
+    if not basis_path.exists():
+        # Convenience fallback: check Model/supervised_cnn_BASIS.pt and Model/checkpoints/supervised_cnn_BASIS.pt
+        for candidate in [
+            MODEL_DIR / basis_path.name,
+            MODEL_DIR / "checkpoints" / basis_path.name,
+        ]:
+            if candidate.exists():
+                basis_path = candidate
+                break
+
+    fcfg = _build_fetch_cfg(args)
+    tcfg = TransferConfig(
+        mode=args.mode,
+        head=args.head,
+        norm_mode=args.norm_mode,
+        resize_subcarriers=args.resize_subcarriers,
+        epochs=args.epochs,
+        batch_size=args.batch_size,
+        lr=args.lr,
+        backbone_lr_scale=args.backbone_lr_scale,
+        cv_folds=args.cv_folds,
+        seed=args.seed,
+    )
+    run_transfer_workflow(
+        basis_checkpoint=basis_path,
+        labeled_rx1_dir=args.rx1_dir,
+        labeled_rx2_dir=args.rx2_dir,
+        checkpoint_path=args.checkpoint,
+        fetch_cfg=fcfg,
+        transfer_cfg=tcfg,
+    )
+
+
 def cmd_predict(args: argparse.Namespace) -> None:
     ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
     wf = ckpt.get("workflow", "supervised")
@@ -262,6 +345,10 @@ def cmd_predict(args: argparse.Namespace) -> None:
         result = predict_with_supervised_checkpoint(args.checkpoint, args.rx1_csv, args.rx2_csv)
     elif wf == "ssl_classic":
         result = predict_with_ssl_checkpoint(args.checkpoint, args.rx1_csv, args.rx2_csv)
+    elif wf == "minirocket":
+        result = predict_with_minirocket_checkpoint(args.checkpoint, args.rx1_csv, args.rx2_csv)
+    elif wf in {"transfer_cnn", "transfer_classic"}:
+        result = predict_with_transfer_checkpoint(args.checkpoint, args.rx1_csv, args.rx2_csv)
     else:
         raise ValueError(f"Unknown checkpoint workflow type: {wf}")
 
@@ -273,13 +360,57 @@ def build_parser() -> argparse.ArgumentParser:
     default_data = MODEL_DIR / "data"
     default_ckpts = MODEL_DIR / "checkpoints"
     default_shd = MODEL_DIR / "SHD-HAR-Dataset-main"
+    default_custom = MODEL_DIR / "20261201_1318"
 
     parser = argparse.ArgumentParser(
         description="2-RX ESP32 Wi-Fi CSI Fetcher & Dual-Workflow Trainer (Supervised CNN + SSL/Classic)"
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    # 0. prepare-shd
+    # 0a. prepare-custom
+    p_cust = sub.add_parser(
+        "prepare-custom",
+        help="Adapt custom workshop CSVs (e.g. Model/20261201_1318 with *_rx1.csv / *_rx2.csv) into Model/data",
+    )
+    p_cust.add_argument(
+        "--source-dir",
+        type=Path,
+        nargs="+",
+        default=[default_custom],
+        help="One or more custom capture folders containing *_rx1.csv / *_rx2.csv pairs",
+    )
+    p_cust.add_argument("--data-dir", type=Path, default=default_data)
+    p_cust.add_argument("--classes", nargs="+", default=None, help="Optional subset of classes")
+    p_cust.add_argument(
+        "--label-source",
+        choices=["csv", "folder"],
+        default="csv",
+        help="Read class names from CSV `label` column (default) or parent folder name",
+    )
+    p_cust.add_argument(
+        "--tx-mac",
+        type=str,
+        default="all",
+        help="'all' (default) keeps all MAC packets; 'auto' filters to shared MAC; or pass explicit MAC",
+    )
+    p_cust.add_argument(
+        "--unify-mac",
+        type=str,
+        default="auto",
+        help="Assign all packets to one MAC ('auto' uses primary shared MAC; 'none' keeps originals)",
+    )
+    p_cust.add_argument("--raw-per-class", type=int, default=0)
+    p_cust.add_argument("--min-duration-sec", type=float, default=1.35)
+    p_cust.add_argument(
+        "--chunk-sec",
+        type=float,
+        default=0.0,
+        help="Optional >0 duration (s) to split long recordings into contiguous sub-clips for CV tests",
+    )
+    p_cust.add_argument("--seed", type=int, default=42)
+    p_cust.set_defaults(func=cmd_prepare_custom)
+
+    # 0b. prepare-shd
     p_shd = sub.add_parser(
         "prepare-shd",
         help="Adapt real measured SHD-HAR RAW CSVs (front=RX1, side=RX2) into Model/data",
@@ -363,7 +494,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--classifier",
         type=str,
         default="auto",
-        choices=["auto", "knn", "logreg", "ridge", "gnb"],
+        choices=["auto", "knn", "logreg", "ridge", "ridgecv", "gnb"],
         help="Downstream classic classifier head ('auto' benchmarks all & picks best CV mean)",
     )
     p_ssl.add_argument(
@@ -381,7 +512,105 @@ def build_parser() -> argparse.ArgumentParser:
     _add_fetch_args(p_ssl)
     p_ssl.set_defaults(func=cmd_ssl)
 
-    # 5. both
+    # 5. minirocket
+    p_mr = sub.add_parser(
+        "minirocket",
+        help="Workflow 3: MiniROCKET Multivariate (Dempster et al., KDD 2021) + RidgeCV Classifier",
+    )
+    p_mr.add_argument("--rx1-dir", type=Path, default=default_data / "labeled" / "rx1")
+    p_mr.add_argument("--rx2-dir", type=Path, default=default_data / "labeled" / "rx2")
+    p_mr.add_argument("--checkpoint", type=Path, default=default_ckpts / "minirocket.pt")
+    p_mr.add_argument(
+        "--num-features",
+        type=int,
+        default=9996,
+        help="Number of MiniROCKET PPV features (rounded down to multiple of 84; default 9996)",
+    )
+    p_mr.add_argument("--max-dilations", type=int, default=32, help="Max dilations per kernel (default 32)")
+    p_mr.add_argument(
+        "--classifier",
+        type=str,
+        default="ridgecv",
+        choices=["ridgecv", "ridge", "logreg", "knn", "gnb"],
+        help="Linear/classic classifier head on top of MiniROCKET features (default: ridgecv)",
+    )
+    p_mr.add_argument("--batch-size", type=int, default=256)
+    p_mr.add_argument(
+        "--cv-folds",
+        type=int,
+        default=5,
+        help="Session-grouped stratified K-fold CV splits (set 1 for single session-grouped holdout)",
+    )
+    p_mr.add_argument("--seed", type=int, default=42)
+    _add_fetch_args(p_mr)
+    p_mr.set_defaults(func=cmd_minirocket)
+
+    # 6. transfer
+    default_basis = (
+        MODEL_DIR / "supervised_cnn_BASIS.pt"
+        if (MODEL_DIR / "supervised_cnn_BASIS.pt").exists()
+        else default_ckpts / "supervised_cnn_BASIS.pt"
+    )
+    p_tr = sub.add_parser(
+        "transfer",
+        help="Workflow 4: Transfer learning (or fine-tuning) from a pretrained basis checkpoint onto current Model/data",
+    )
+    p_tr.add_argument(
+        "--basis",
+        type=Path,
+        default=default_basis,
+        help="Path to pretrained basis checkpoint (default: Model/supervised_cnn_BASIS.pt)",
+    )
+    p_tr.add_argument("--rx1-dir", type=Path, default=default_data / "labeled" / "rx1")
+    p_tr.add_argument("--rx2-dir", type=Path, default=default_data / "labeled" / "rx2")
+    p_tr.add_argument("--checkpoint", type=Path, default=default_ckpts / "transfer_cnn.pt")
+    p_tr.add_argument(
+        "--mode",
+        type=str,
+        default="frozen",
+        choices=["frozen", "partial", "finetune"],
+        help="'frozen' (default: pure transfer learning on CPU), 'partial' (last conv+proj), or 'finetune' (all layers)",
+    )
+    p_tr.add_argument(
+        "--head",
+        type=str,
+        default="auto",
+        choices=["auto", "linear", "ridgecv", "ridge", "logreg", "knn", "gnb"],
+        help="Classifier head when --mode frozen ('auto' benchmarks all heads + linear and picks best CV)",
+    )
+    p_tr.add_argument(
+        "--norm-mode",
+        type=str,
+        default="target",
+        choices=["target", "basis"],
+        help="'target' (default: fit channel normalizer on target data) or 'basis' (reuse basis stats)",
+    )
+    p_tr.add_argument(
+        "--resize-subcarriers",
+        type=int,
+        default=0,
+        help="Optional subcarrier interpolation width before encoder (0 = native S; e.g. 166 to match 40MHz SHD basis)",
+    )
+    p_tr.add_argument("--epochs", type=int, default=40)
+    p_tr.add_argument("--batch-size", type=int, default=32)
+    p_tr.add_argument("--lr", type=float, default=3e-3)
+    p_tr.add_argument(
+        "--backbone-lr-scale",
+        type=float,
+        default=0.1,
+        help="Backbone LR multiplier when --mode is 'partial' or 'finetune' (default: 0.1)",
+    )
+    p_tr.add_argument(
+        "--cv-folds",
+        type=int,
+        default=3,
+        help="CV folds (uses session-grouped CV if >=2 sessions/class, else leak-free temporal-block CV)",
+    )
+    p_tr.add_argument("--seed", type=int, default=42)
+    _add_fetch_args(p_tr)
+    p_tr.set_defaults(func=cmd_transfer)
+
+    # 7. both
     p_both = sub.add_parser("both", help="Run both Supervised & SSL+Classic workflows with Session-Grouped CV")
     p_both.add_argument("--data-dir", type=Path, default=default_data)
     p_both.add_argument("--checkpoint-dir", type=Path, default=default_ckpts)
@@ -391,7 +620,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--classifier",
         type=str,
         default="auto",
-        choices=["auto", "knn", "logreg", "ridge", "gnb"],
+        choices=["auto", "knn", "logreg", "ridge", "ridgecv", "gnb"],
     )
     p_both.add_argument(
         "--cv-folds",

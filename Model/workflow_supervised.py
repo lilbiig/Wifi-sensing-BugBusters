@@ -147,6 +147,8 @@ def _train_single_supervised_fold(
         count_tr = 0
 
         for xb, yb in train_loader:
+            if xb.size(0) < 2:
+                continue
             xb, yb = xb.to(device), yb.to(device)
             optimizer.zero_grad(set_to_none=True)
             logits = model(xb)
@@ -258,6 +260,12 @@ def run_supervised_workflow(
             f"train={len(tr_idx)} wins ({len(tr_sids)} sessions) | "
             f"val={len(val_idx)} wins ({len(val_sids)} sessions)"
         )
+        missing_cls = [class_names[c] for c in sorted(set(y[val_idx].tolist())) if c not in set(y[tr_idx].tolist())]
+        if missing_cls:
+            print(
+                f"  ! Warning: val classes {missing_cls} have 0 training sessions in Fold {fold_idx} "
+                f"(add more reps/sessions or use `--chunk-sec` in prepare-custom)."
+            )
 
         state, normalizer, val_probs, val_acc = _train_single_supervised_fold(
             X_tr=X[tr_idx],

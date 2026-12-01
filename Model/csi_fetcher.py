@@ -156,48 +156,100 @@ def parse_esp32_csi_csv(
     meta_rows: list[tuple[str, float, float, int, float, int, int, str, str | None]] = []
 
     text = path.read_text(encoding="utf-8", errors="ignore")
-    for line in text.splitlines():
-        if not line.startswith("CSI_DATA,"):
-            continue
+    lines = text.splitlines()
 
+    # Optional header-based column offsets relative to `type` (`CSI_DATA`)
+    hdr_offs: dict[str, int] | None = None
+    pc_col_idx: int | None = None
+    if lines:
+        first_line = lines[0].strip()
+        if not first_line.startswith("CSI_DATA,") and ("mac" in first_line and "len" in first_line):
+            hdr_cols = [h.strip() for h in first_line.split(",")]
+            hdr_map = {name: i for i, name in enumerate(hdr_cols)}
+            base_idx = hdr_map.get("type", 0)
+            pc_col_idx = hdr_map.get("pc_time")
+            req_keys = ("mac", "rssi", "noise_floor", "local_timestamp", "rx_state", "len")
+            if all(k in hdr_map and hdr_map[k] >= base_idx for k in req_keys):
+                hdr_offs = {
+                    k: hdr_map[k] - base_idx
+                    for k in (*req_keys, "real_time_set", "real_timestamp")
+                    if k in hdr_map and hdr_map[k] >= base_idx
+                }
+
+    for line in lines:
         lb = line.find("[")
         rb = line.rfind("]")
         if lb == -1 or rb == -1 or rb <= lb + 1:
             continue
 
-        csi_body = line[lb + 1 : rb]
-        prefix = line[:lb].rstrip(',"\' ')
-        suffix = line[rb + 1 :].lstrip(',"\' ').strip()
-        cols = prefix.split(",")
+        pc_ts_val: float | None = None
+        if line.startswith("CSI_DATA,"):
+            std_prefix = line[:lb].rstrip(',"\' ')
+        else:
+            csi_pos = line.find(",CSI_DATA,", 0, lb)
+            if csi_pos == -1:
+                continue
+            extra_cols = line[:csi_pos].split(",")
+            p_idx = 0 if pc_col_idx is None else pc_col_idx
+            try:
+                pc_ts_val = float(extra_cols[p_idx])
+            except (ValueError, IndexError):
+                pc_ts_val = None
+            std_prefix = line[csi_pos + 1 : lb].rstrip(',"\' ')
 
-        # 26-col ESP32-CSI-Tool has 25 cols before `[...]`; 25-col esp-csi/SHD-HAR has 24 cols
+        csi_body = line[lb + 1 : rb]
+        suffix = line[rb + 1 :].lstrip(',"\' ').strip()
+        cols = std_prefix.split(",")
+
         n_cols = len(cols)
-        if n_cols < 24:
+        if n_cols < 23:
             continue
 
         try:
-            mac = cols[2].strip().upper()
-            if tx_mac_norm and mac != tx_mac_norm:
-                continue
+            if hdr_offs is not None:
+                mac = cols[hdr_offs["mac"]].strip().upper()
+                if tx_mac_norm and mac != tx_mac_norm:
+                    continue
 
-            rx_state = int(cols[21])
-            if rx_state != 0:
-                continue
+                rx_state = int(cols[hdr_offs["rx_state"]])
+                if rx_state != 0:
+                    continue
 
-            rssi = float(cols[3])
-            noise_floor = float(cols[14])
-            local_ts = int(cols[18])  # microseconds
-
-            if n_cols >= 25:
-                # 26-column ESP32-CSI-Tool format: ..., rx_state(21), real_time_set(22), real_ts(23), len(24)
-                real_time_set = int(cols[22])
-                real_ts = float(cols[23])
-                declared_len = int(cols[24])
+                rssi = float(cols[hdr_offs["rssi"]])
+                noise_floor = float(cols[hdr_offs["noise_floor"]])
+                local_ts = int(cols[hdr_offs["local_timestamp"]])
+                declared_len = int(cols[hdr_offs["len"]])
+                real_time_set = int(cols[hdr_offs["real_time_set"]]) if "real_time_set" in hdr_offs else 0
+                real_ts = float(cols[hdr_offs["real_timestamp"]]) if "real_timestamp" in hdr_offs else 0.0
             else:
-                # 25-column esp-csi / SHD-HAR format: ..., rx_state(21), len(22), first_word(23)
-                declared_len = int(cols[22])
-                real_time_set = 0
-                real_ts = 0.0
+                if n_cols < 24:
+                    continue
+                mac = cols[2].strip().upper()
+                if tx_mac_norm and mac != tx_mac_norm:
+                    continue
+
+                rx_state = int(cols[21])
+                if rx_state != 0:
+                    continue
+
+                rssi = float(cols[3])
+                noise_floor = float(cols[14])
+                local_ts = int(cols[18])  # microseconds
+
+                if n_cols >= 25:
+                    # 26-column ESP32-CSI-Tool format: ..., rx_state(21), real_time_set(22), real_ts(23), len(24)
+                    real_time_set = int(cols[22])
+                    real_ts = float(cols[23])
+                    declared_len = int(cols[24])
+                else:
+                    # 25-column esp-csi / SHD-HAR format: ..., rx_state(21), len(22), first_word(23)
+                    declared_len = int(cols[22])
+                    real_time_set = 0
+                    real_ts = 0.0
+
+            if pc_ts_val is not None:
+                real_time_set = 1
+                real_ts = pc_ts_val
 
             if declared_len < 8 or declared_len % 2 != 0:
                 continue
@@ -238,19 +290,33 @@ def parse_esp32_csi_csv(
         csi_mat = flat_vals.reshape(len(candidates), target_bytes).astype(np.float32)
         valid_rows = candidates
     else:
-        # Fallback per-row parse if any line had a truncated serial buffer
+        # Handle firmware declaring 384 bytes while emitting 128 LLTF values, or truncated rows
         valid_rows = []
         parsed_vecs: list[np.ndarray] = []
-        for r in candidates:
+        for r in meta_rows:
             arr = _parse_csi_array(r[7])
-            if arr is None:
-                continue
-            if arr.size >= target_bytes:
-                parsed_vecs.append(arr[:target_bytes])
+            if arr is not None:
+                parsed_vecs.append(arr)
                 valid_rows.append(r)
         if not valid_rows:
             raise ValueError(f"All candidate CSI arrays were malformed in {path}")
-        csi_mat = np.stack(parsed_vecs, axis=0)
+
+        actual_lens = np.array([v.size for v in parsed_vecs], dtype=np.int32)
+        eff_target = (
+            cfg.expected_csi_bytes
+            if cfg.expected_csi_bytes is not None
+            else int(np.unique(actual_lens)[np.argmax(np.unique(actual_lens, return_counts=True)[1])])
+        )
+        kept_rows: list[tuple] = []
+        kept_vecs: list[np.ndarray] = []
+        for r, vec in zip(valid_rows, parsed_vecs):
+            if vec.size >= eff_target:
+                kept_vecs.append(vec[:eff_target])
+                kept_rows.append(r)
+        if not kept_rows:
+            raise ValueError(f"No CSI arrays matched length {eff_target} in {path}")
+        valid_rows = kept_rows
+        csi_mat = np.stack(kept_vecs, axis=0)
 
     macs = {r[0] for r in valid_rows}
     rssi_arr = np.array([r[1] for r in valid_rows], dtype=np.float32)
@@ -280,8 +346,19 @@ def parse_esp32_csi_csv(
         imag = imag[:, LLTF40_52_INDICES]
         real = real[:, LLTF40_52_INDICES]
     elif (cfg.use_active_subcarriers or cfg.lltf52_only) and num_subcarriers == 64:
-        imag = imag[:, LLTF20_52_INDICES]
-        real = real[:, LLTF20_52_INDICES]
+        # ESP32 AP mode often outputs centered [-32..31] even in 128-byte packets,
+        # while PASSIVE sniffer mode outputs FFT order [0..31, -32..-1].
+        # Compare energy at each layout's null guard positions to pick the true active set.
+        raw_amp = np.hypot(imag, real)
+        centered_null_amp = float(raw_amp[:, [2, 3, 4, 5, 59, 60, 61, 62, 63]].mean())
+        fft_null_amp = float(raw_amp[:, [27, 28, 29, 30, 31, 33, 34, 35, 36, 37]].mean())
+        idx_64 = (
+            LLTF40_52_INDICES
+            if centered_null_amp < fft_null_amp * 0.5 and centered_null_amp < 2.0
+            else LLTF20_52_INDICES
+        )
+        imag = imag[:, idx_64]
+        real = real[:, idx_64]
     elif cfg.use_active_subcarriers and num_subcarriers == 192:
         imag = imag[:, HT40_166_INDICES]
         real = real[:, HT40_166_INDICES]

@@ -15,6 +15,7 @@ from abc import ABC, abstractmethod
 import numpy as np
 from scipy.optimize import minimize
 from scipy.special import softmax
+import torch
 
 
 class ClassicClassifier(ABC):
@@ -181,7 +182,7 @@ class LogisticRegressionClassifier(ClassicClassifier):
 
 
 class RidgeClassifier(ClassicClassifier):
-    """Closed-form L2 Ridge Linear Classifier on standardized embeddings."""
+    """Closed-form L2 Ridge Linear Classifier on standardized embeddings (uses fast SVD when D > N)."""
 
     name = "ridge"
 
@@ -195,7 +196,8 @@ class RidgeClassifier(ClassicClassifier):
     def fit(self, X: np.ndarray, y: np.ndarray) -> RidgeClassifier:
         X64 = X.astype(np.float64)
         self.mean = X64.mean(axis=0, keepdims=True)
-        self.std = np.where(X64.std(axis=0, keepdims=True) < 1e-7, 1.0, X64.std(axis=0, keepdims=True))
+        raw_std = X64.std(axis=0, keepdims=True)
+        self.std = np.where(raw_std < 1e-7, 1.0, raw_std)
         Xs = (X64 - self.mean) / self.std
 
         N, D = Xs.shape
@@ -204,8 +206,13 @@ class RidgeClassifier(ClassicClassifier):
         y_mean = Y.mean(axis=0)
         Y_centered = Y - y_mean
 
-        A = Xs.T @ Xs + self.alpha * np.eye(D, dtype=np.float64)
-        self.W = np.linalg.solve(A, Xs.T @ Y_centered).astype(np.float32)
+        if D > N:
+            U, s, Vt = np.linalg.svd(Xs, full_matrices=False)
+            factors = s / (s ** 2 + self.alpha)
+            self.W = ((Vt.T * factors[None, :]) @ (U.T @ Y_centered)).astype(np.float32)
+        else:
+            A = Xs.T @ Xs + self.alpha * np.eye(D, dtype=np.float64)
+            self.W = np.linalg.solve(A, Xs.T @ Y_centered).astype(np.float32)
         self.b = y_mean.astype(np.float32)
         return self
 
@@ -220,19 +227,82 @@ class RidgeClassifier(ClassicClassifier):
         return {
             "type": self.name,
             "alpha": self.alpha,
-            "mean": self.mean.tolist(),
-            "std": self.std.tolist(),
-            "W": self.W.tolist(),
-            "b": self.b.tolist(),
+            "mean": torch.from_numpy(self.mean.astype(np.float32)),
+            "std": torch.from_numpy(self.std.astype(np.float32)),
+            "W": torch.from_numpy(self.W.astype(np.float32)),
+            "b": torch.from_numpy(self.b.astype(np.float32)),
         }
 
     @classmethod
     def from_state_dict(cls, state: dict) -> RidgeClassifier:
         obj = cls(alpha=float(state["alpha"]))
-        obj.mean = np.array(state["mean"], dtype=np.float64)
-        obj.std = np.array(state["std"], dtype=np.float64)
-        obj.W = np.array(state["W"], dtype=np.float32)
-        obj.b = np.array(state["b"], dtype=np.float32)
+        obj.mean = np.asarray(state["mean"], dtype=np.float64)
+        obj.std = np.asarray(state["std"], dtype=np.float64)
+        obj.W = np.asarray(state["W"], dtype=np.float32)
+        obj.b = np.asarray(state["b"], dtype=np.float32)
+        return obj
+
+
+class RidgeCVClassifier(RidgeClassifier):
+    """
+    L2 Ridge Classifier with exact Leave-One-Out (LOO) regularization (`alpha`) selection
+    via compact SVD — the standard linear head paired with MiniROCKET (Dempster et al., 2021).
+    """
+
+    name = "ridgecv"
+
+    def __init__(self, alphas: tuple[float, ...] | np.ndarray | None = None) -> None:
+        super().__init__(alpha=1.0)
+        self.alphas = (
+            np.asarray(alphas, dtype=np.float64)
+            if alphas is not None
+            else np.logspace(-3, 3, 10, dtype=np.float64)
+        )
+
+    def fit(self, X: np.ndarray, y: np.ndarray) -> RidgeCVClassifier:
+        X64 = X.astype(np.float64)
+        self.mean = X64.mean(axis=0, keepdims=True)
+        raw_std = X64.std(axis=0, keepdims=True)
+        self.std = np.where(raw_std < 1e-7, 1.0, raw_std)
+        Xs = (X64 - self.mean) / self.std
+
+        N, _ = Xs.shape
+        K = int(y.max()) + 1
+        Y = np.eye(K, dtype=np.float64)[y]
+        y_mean = Y.mean(axis=0)
+        Y_centered = Y - y_mean
+
+        U, s, Vt = np.linalg.svd(Xs, full_matrices=False)
+        s2 = s ** 2
+        U2 = U ** 2
+        UtY = U.T @ Y_centered  # (r, K)
+
+        best_alpha = float(self.alphas[0])
+        best_loo_mse = float("inf")
+        for alpha in self.alphas:
+            shrink = s2 / (s2 + alpha)
+            Yhat_c = U @ (shrink[:, None] * UtY)
+            h = (1.0 / max(N, 1)) + U2 @ shrink  # exact leverage including intercept
+            denom = np.maximum(1.0 - h[:, None], 1e-8)
+            loo_mse = float(np.mean(((Y_centered - Yhat_c) / denom) ** 2))
+            if loo_mse < best_loo_mse:
+                best_loo_mse = loo_mse
+                best_alpha = float(alpha)
+
+        self.alpha = best_alpha
+        factors = s / (s2 + best_alpha)
+        self.W = ((Vt.T * factors[None, :]) @ UtY).astype(np.float32)
+        self.b = y_mean.astype(np.float32)
+        return self
+
+    @classmethod
+    def from_state_dict(cls, state: dict) -> RidgeCVClassifier:
+        obj = cls()
+        obj.alpha = float(state["alpha"])
+        obj.mean = np.asarray(state["mean"], dtype=np.float64)
+        obj.std = np.asarray(state["std"], dtype=np.float64)
+        obj.W = np.asarray(state["W"], dtype=np.float32)
+        obj.b = np.asarray(state["b"], dtype=np.float32)
         return obj
 
 
@@ -305,6 +375,7 @@ REGISTRY: dict[str, type[ClassicClassifier]] = {
     KNNClassifier.name: KNNClassifier,
     LogisticRegressionClassifier.name: LogisticRegressionClassifier,
     RidgeClassifier.name: RidgeClassifier,
+    RidgeCVClassifier.name: RidgeCVClassifier,
     GaussianNBClassifier.name: GaussianNBClassifier,
 }
 
