@@ -33,6 +33,8 @@ Po wypisaniu portów nadawca odlicza `--countdown` sekund (domyślnie 10, `-- --
 
 Nadawca po starcie wypisuje, który odbiornik idzie na który port, oraz listę kolumn. W trakcie pokazuje pasek `● LIVE` z liczbą pakietów na sekundę dla każdego portu.
 
+**Zapis równoległy:** nadawca domyślnie zapisuje też wszystko, co wysyła, do `data/stream_<data_godzina>/live/live_stream_01.csv` (te same linie plus nagłówek; `--session NAZWA` = inny folder, `--no-save` = bez zapisu). Nie wpływa to na strumień UDP. Dzięki temu detektor można później testować offline na dokładnie tych danych, które widział na żywo: wystarczy odtworzyć plik linia po linii.
+
 ## 3. Transport: zasady dla odbiorcy
 
 | Zasada | Szczegóły |

@@ -249,7 +249,7 @@ Dodatkowe opcje:
 ./esp.sh stream                       # albo ./esp.sh record -- --stream; Ctrl+C kończy
 ```
 
-Ciągłe czytanie wszystkich odbiorników bez etykiet, powtórzeń i zapisu do plików. Każdy pakiet od razu idzie jako **jedna linia CSV w osobnym datagramie UDP**, z tymi samymi kolumnami co w plikach z `record` (`pc_time,label,person,rep,rx,link,…,CSI_DATA`, bez nagłówka). `label` = `live`, `person` = `-`, `rep` = `0`.
+Ciągłe czytanie wszystkich odbiorników bez etykiet i powtórzeń. Każdy pakiet od razu idzie jako **jedna linia CSV w osobnym datagramie UDP**, z tymi samymi kolumnami co w plikach z `record` (`pc_time,label,person,rep,rx,link,…,CSI_DATA`, bez nagłówka). `label` = `live`, `person` = `-`, `rep` = `0`.
 
 | Odbiornik | Adres |
 |---|---|
@@ -266,6 +266,12 @@ Odbiór: `tools/stream_reader.py` zamienia strumień z powrotem w zwykły CSV z 
 .venv/bin/python tools/stream_reader.py --port 5001 | python detektor.py     # RX1 na stdin detektora
 .venv/bin/python tools/stream_reader.py --port 5002 --out rx2_live.csv        # RX2 do pliku
 ```
+
+**Jednocześnie zapis do pliku** (domyślnie włączony), żeby nagranie dało się potem przeanalizować: `data/stream_<data_godzina>/live/live_stream_01.csv`. Zapisywane są dokładnie te same linie co w strumieniu, plus nagłówek. Plik jest zapisywany na dysk co sekundę, a po zakończeniu dochodzą `session.json` i wiersz w `labels.csv`. Taki folder otworzysz w `./esp.sh analyze data/stream_…` i w Filter Lab.
+
+- `-- --session demo1`: zapis do `data/demo1/`; kolejne uruchomienia dopisują `live_stream_02.csv`, `03`… zamiast nadpisywać.
+- `-- --stream-label pusty --person ania`: inna etykieta i osoba w kolumnach i w nazwie pliku (np. `pusty/pusty_ania_01.csv`).
+- `-- --no-save`: tylko UDP, bez zapisu.
 
 Nagrywanie nigdy nie czeka na odbiorcę. Detektor można włączać i wyłączać w dowolnej chwili; gdy nikt nie słucha, pakiety przepadają. Przykład własnego odbioru (bez pomocnika) jest na początku `tools/stream_reader.py`.
 
@@ -364,7 +370,7 @@ tar -xzf esp_workshop_*.tar.gz && cd esp_workshop
 ./esp.sh layout [use 2tx_1rx|1tx_2rx]   układ płytek + rysunek
 ./esp.sh register [-p PORT] | assign TX1 <MAC>   przypisanie MAC do węzła
 ./esp.sh record [-- --session X --person Y --duration 20 --reps 5 --labels ... --rx RX1=PORT]
-./esp.sh stream [-- --stream-port 5001 --stream-host 127.0.0.1]   ciągły strumień CSV przez UDP
+./esp.sh stream [-- --stream-port 5001 --stream-host 127.0.0.1 --session X --no-save]   strumień UDP + zapis
 ./esp.sh analyze [data/<sesja>]          wykresy + dataset.npz
 ./esp.sh train [data/<sesja>] [-- --by person]   model stref
 ./esp.sh live [-- --model M | --calib SESJA | --calib-time 15]   mapa na żywo

@@ -12,7 +12,9 @@ Zapis:
 
 Uruchamiaj przez:  ./esp.sh record   (albo ./esp.sh record -- --duration 20 --person ania)
 
-Tryb strumieniowy (--stream, albo ./esp.sh stream): ciągłe czytanie bez etykiet, powtórzeń i plików.
+Tryb strumieniowy (--stream, albo ./esp.sh stream): ciągłe czytanie bez etykiet i powtórzeń.
+Jednocześnie zapis do data/stream_<data_godzina>/live/live_stream_01.csv (format nagrań, do analizy;
+--session NAZWA = inna sesja, --no-save = bez zapisu).
 Każdy pakiet idzie od razu jako JEDNA linia CSV (te same kolumny co w plikach, bez nagłówka)
 w osobnym datagramie UDP — każdy odbiornik na swój port:
     RX1 -> 127.0.0.1:5001, RX2 -> 127.0.0.1:5002, ...   (--stream-port, --stream-ports, --stream-host)
@@ -179,6 +181,57 @@ def stream_ports(args, rx_ids):
     return out
 
 
+def open_stream_file(args, lay, port_map, targets, label, person):
+    """Plik zapisu strumienia w formacie nagrań: data/<sesja>/<label>/<label>_<osoba>_<NN>.csv
+    (kolejny wolny numer, więc --session z istniejącą sesją dopisuje nowy plik zamiast nadpisywać)."""
+    session = slug(args.session) if args.session else "stream_" + datetime.now().strftime("%Y%m%d_%H%M")
+    sess_dir = os.path.join(args.data, session)
+    lab = slug(label) or "live"
+    who = slug(person) or "stream"
+    os.makedirs(os.path.join(sess_dir, lab), exist_ok=True)
+    nn = 1
+    while os.path.exists(os.path.join(sess_dir, lab, f"{lab}_{who}_{nn:02d}.csv")):
+        nn += 1
+    path = os.path.join(sess_dir, lab, f"{lab}_{who}_{nn:02d}.csv")
+    f = open(path, "w", buffering=1 << 20)
+    f.write("pc_time,label,person,rep,rx,link," + CSI_HEADER + "\n")
+    meta_path = os.path.join(sess_dir, "session.json")
+    meta = json.load(open(meta_path)) if os.path.exists(meta_path) else {"created": datetime.now().isoformat()}
+    meta.update({"mode": "stream", "baud": args.baud, "ports": port_map, "labels": sorted(set(meta.get("labels", [])) | {label}),
+                 "links": links(lay), "stream_targets": {rx: f"udp://{args.stream_host}:{p}" for rx, p in targets.items()},
+                 "layout": {k: v for k, v in copy.deepcopy(lay).items() if not k.startswith("_")},
+                 "people": sorted(set(meta.get("people", [])) | {person})})
+    for k in ("WIFI_CHANNEL", "PACKET_RATE", "WIFI_SSID"):
+        if os.environ.get(k):
+            meta[k] = os.environ[k]
+    json.dump(meta, open(meta_path, "w"), indent=2, ensure_ascii=False)
+    return f, path, sess_dir
+
+
+def close_stream_file(f, path, sess_dir, label, person, t_start, per_link, expected):
+    """Zamyka plik i dopisuje wiersz do labels.csv (jak przy zwykłym nagraniu)."""
+    f.close()
+    dur = max(time.time() - t_start, 1e-6)
+    info = {"file": os.path.relpath(path, sess_dir), "label": label, "person": person, "rep": 0,
+            "start": datetime.fromtimestamp(t_start).isoformat(timespec="seconds"), "duration_s": round(dur, 2),
+            "foreign_packets": sum(s["n"] for l, s in per_link.items() if l not in expected)}
+    for l in expected:
+        s = per_link.get(l, {"n": 0, "rssi": 0})
+        info[f"{l}_pkt_s"] = round(s["n"] / dur, 1)
+        info[f"{l}_rssi"] = round(s["rssi"] / s["n"], 1) if s["n"] else ""
+    lp = os.path.join(sess_dir, "labels.csv")
+    fields = list(info)
+    if os.path.exists(lp):
+        with open(lp, newline="") as fh:
+            fields = next(csv.reader(fh), fields) or fields
+    with open(lp, "a", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore", restval="")
+        if os.path.getsize(lp) == 0:
+            w.writeheader()
+        w.writerow(info)
+    return dur
+
+
 def stream(args, lay):
     import socket
     cli = dict(x.split("=", 1) for x in args.rx)
@@ -198,17 +251,25 @@ def stream(args, lay):
     for rx, port in targets.items():
         print(f"  {rx} ({port_map[rx]})  →  udp://{args.stream_host}:{port}")
     print(f"  kolumny: pc_time,label,person,rep,rx,link,{CSI_HEADER}")
-    print(f"  odbiór:  .venv/bin/python tools/stream_reader.py --port {next(iter(targets.values()))}\n")
+    print(f"  odbiór:  .venv/bin/python tools/stream_reader.py --port {next(iter(targets.values()))}")
+    print("  zapis:   " + ("wyłączony (--no-save)" if args.no_save else
+                         f"{args.data}/{slug(args.session) if args.session else 'stream_<data_godzina>'}/  (wyłączenie: --no-save)"))
+    print()
     for i in range(args.countdown, 0, -1):          # opóźnienie startu (--countdown)
         print(f"\r  Start strumienia za {i} s…   ", end="", flush=True)
         time.sleep(1)
     if args.countdown > 0:
         print("\r  Start strumienia.            ", flush=True)
     reader.get_all()                                  # odrzuć to, co zebrało się w trakcie odliczania
+    out = None                                        # plik otwierany dopiero teraz: Ctrl+C w odliczaniu nic nie zapisuje
+    if not args.no_save:
+        out, out_path, sess_dir = open_stream_file(args, lay, port_map, targets, label, person)
+        print(f"  Zapis do: {out_path}")
     sent = {rx: 0 for rx in targets}
     sec = {rx: 0 for rx in targets}
     errors = 0
-    t_sec = time.time()
+    per_link = {}                                     # statystyki do labels.csv
+    t_start = t_sec = time.time()
     try:
         while True:
             if reader.errors:
@@ -219,6 +280,10 @@ def stream(args, lay):
             for t, rx, line in batch:
                 lk = link_id(macs, line_mac(line), rx)
                 row = f"{t:.6f},{label},{person},0,{rx},{lk},{line}"
+                if out:
+                    out.write(row + "\n")
+                    s = per_link.setdefault(lk, {"n": 0, "rssi": 0})
+                    s["n"] += 1; s["rssi"] += line_rssi(line) or 0
                 try:
                     sock.sendto(row.encode("ascii", errors="replace"), (args.stream_host, targets[rx]))
                     sent[rx] += 1; sec[rx] += 1
@@ -226,8 +291,11 @@ def stream(args, lay):
                     errors += 1  # np. chwilowo pełny bufor — nie zatrzymujemy nagrywania
             now = time.time()
             if now - t_sec >= 1:
+                if out:
+                    out.flush()                       # na dysku najwyżej 1 s za strumieniem (Ctrl+C/awaria)
                 parts = [f"{rx}→:{targets[rx]} {sec[rx] / (now - t_sec):3.0f}/s" for rx in targets]
                 print(f"\r  {B}● LIVE{N}  " + "   ".join(parts) + f"   wysłano: {sum(sent.values())}"
+                      + (f"  zapis: {out.tell() / 1e6:.1f} MB" if out else "")
                       + (f"  {R}błędy: {errors}{N}" if errors else "") + "   ", end="", flush=True)
                 sec = {rx: 0 for rx in targets}
                 t_sec = now
@@ -237,6 +305,10 @@ def stream(args, lay):
         reader.stop()
         sock.close()
         print(f"\nKoniec strumienia. Wysłano: " + ", ".join(f"{rx}={n}" for rx, n in sent.items()))
+        if out:
+            dur = close_stream_file(out, out_path, sess_dir, label, person, t_start, per_link, links(lay))
+            print(f"Zapisano {sum(sent.values())} linii ({dur:.0f} s): {out_path}\n"
+                  f"  analiza: ./esp.sh analyze {sess_dir}   |   ./esp.sh filters (folder {os.path.basename(sess_dir)})")
 
 
 # ---------------------------------------------------------------- main
@@ -258,12 +330,14 @@ def main():
     ap.add_argument("--min-rate", type=float, default=10)
     ap.add_argument("--no-identify", action="store_true", help="nie rozpoznawaj portów po MAC (bez resetu płytek)")
     ap.add_argument("--no-sound", action="store_true")
-    g = ap.add_argument_group("tryb strumieniowy (UDP, bez plików)")
+    g = ap.add_argument_group("tryb strumieniowy (UDP + zapis do pliku)")
     g.add_argument("--stream", action="store_true", help="ciągle wysyłaj linie CSV przez UDP zamiast nagrywać")
     g.add_argument("--stream-host", default="127.0.0.1", help="adres odbiorcy (domyślnie ten komputer)")
     g.add_argument("--stream-port", type=int, default=5001, help="port pierwszego odbiornika, kolejne +1")
     g.add_argument("--stream-ports", default=None, metavar="RX1=5001,RX2=5002", help="porty ręcznie")
     g.add_argument("--stream-label", default="live", help="wartość kolumny label w strumieniu")
+    g.add_argument("--no-save", action="store_true",
+                   help="tylko UDP, bez zapisu (domyślnie zapis do data/stream_<data>/ albo --session)")
     args = ap.parse_args()
 
     lay = load_layout(args.layout)

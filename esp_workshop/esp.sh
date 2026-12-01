@@ -16,7 +16,7 @@
 #   ./esp.sh register [-p PORT]      zapisz MAC podłączonej płytki do węzła (robi to też flash)
 #   ./esp.sh assign TX1 AA:BB:..     ręczne przypisanie MAC do węzła
 #   ./esp.sh record   [-- opcje]     nagrania z etykietami stref (wszystkie odbiorniki naraz)
-#   ./esp.sh stream   [-- opcje]     ciągły strumień CSV przez UDP (RX1->:5001, RX2->:5002), bez plików
+#   ./esp.sh stream   [-- opcje]     ciągły strumień CSV przez UDP (RX1->:5001, RX2->:5002) + zapis do data/stream_<data>/
 #   ./esp.sh analyze  [data/<sesja>] wykresy diagnostyczne + dataset.npz
 #   ./esp.sh filters  [-- opcje]     Filter Lab: porównanie filtrów CSI (okienko; --report = w terminalu)
 #   ./esp.sh train    [data/<sesja>] trening modelu stref -> model.joblib
