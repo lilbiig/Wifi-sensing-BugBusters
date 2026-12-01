@@ -46,6 +46,39 @@ T_WZM_REL = 2.5         # ... albo energia > 2.5 × typowy ruch z ostatnich 5 mi
 T_PRES_ENERGY_RT = FL.T_PRESENCE_ENERGY  # obecność z samej energii ruchu (1.6×, jak w flags.py)
 T_DOOR = 10.0           # zmiana skokowa kanału: > 10 × p99 podstawy
 VALID_IDX = {0: np.r_[38:64, 2:27], 1: np.r_[6:32, 33:59], 2: np.r_[6:32, 33:59]}
+# Potwierdzanie: stan flagi zmienia się dopiero, gdy surowy wynik utrzyma się przez N kolejnych decyzji (sekund).
+# Wartości domyślne nadpisuje plik debounce.json (tworzy go calibrate_debounce.py na podstawie nagrań z etykietami).
+DEBOUNCE = {"obecnosc": {"on": 2, "off": 3}, "ruch": {"on": 2, "off": 2},
+            "wiele_osob": {"on": 2, "off": 2}, "wzmozony": {"on": 2, "off": 2}, "anomalia": {"on": 3, "off": 3}}
+ANOM_IMMEDIATE = ("skok_kanalu", "zmiana_otoczenia", "brak_pakietow")   # zdarzenia jednorazowe / już mierzone czasem
+_DEB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "debounce.json")
+if os.path.exists(_DEB_PATH):
+    try:
+        with open(_DEB_PATH) as _fh:
+            DEBOUNCE.update({k: v for k, v in json.load(_fh).get("debounce", {}).items() if k in DEBOUNCE})
+    except (OSError, ValueError):
+        pass
+
+
+class Debounce:
+    """Przełącza stan dopiero po n_on (False->True) albo n_off (True->False) kolejnych zgodnych surowych wynikach."""
+    def __init__(self, n_on, n_off):
+        self.n_on, self.n_off, self.state, self.count = int(n_on), int(n_off), False, 0
+
+    def update(self, raw):
+        raw = bool(raw)
+        if raw == self.state:
+            self.count = 0
+        else:
+            self.count += 1
+            if self.count >= (self.n_on if raw else self.n_off):
+                self.state, self.count = raw, 0
+        return self.state
+
+    def reset(self, state=False):
+        self.state, self.count = state, 0
+
+
 FLAG_NAMES = ["nikogo_nie_ma", "ktos_jest", "wiecej_niz_jedna_osoba", "ktos_idzie", "idzie_wiecej_niz_jedna",
               "wzmozony_ruch", "weszla_jedna_osoba", "weszlo_wiecej_niz_jedna"]
 
@@ -89,7 +122,9 @@ class Engine:
         self.primary = None
         self.history = deque()
         self.loaded = None
-        self.raw_present, self.raw_multi = deque(maxlen=3), deque(maxlen=3)
+        self.last_ref = None
+        self.deb = {k: Debounce(v["on"], v["off"]) for k, v in DEBOUNCE.items() if k != "anomalia"}
+        self.anom_count, self.anom_active, self.anom_miss = Counter(), {}, {}
         self.present = False
         self.empty_streak = 0
         self.entries, self.doors = [], []
@@ -173,6 +208,11 @@ class Engine:
             for lk in r.get("links", {}).values():
                 lk["prof"] = np.array(lk["prof"])
             self.history.append(r)
+        lr = st.get("last_ref")
+        if lr and t_now - self.hist_s <= lr.get("t", -1e18) <= t_now:
+            for v in lr["links"].values():
+                v["prof"] = np.array(v["prof"])
+            self.last_ref = lr
         self.log(f"# wczytano historię: {len(recs)} s z ostatnich {self.hist_s / 60:.0f} min"
                  + ("" if recs else " (zapis był starszy – start bez historii)"))
 
@@ -193,11 +233,31 @@ class Engine:
         tmp = path + ".tmp"
         with open(tmp, "w") as fh:
             json.dump({"version": 1, "primary": self.primary,
-                       "links": {l.name: l.mac for l in self.links.values()}, "history": hist}, fh)
+                       "links": {l.name: l.mac for l in self.links.values()}, "history": hist,
+                       "last_ref": self._ref_json()}, fh)
         os.replace(tmp, path)
+
+    def _ref_json(self):
+        if self.last_ref is None:
+            return None
+        r = dict(self.last_ref)
+        r["links"] = {k: {**v, "prof": [round(float(x), 5) for x in v["prof"]]} for k, v in r["links"].items()}
+        return r
 
     # ------------------------------------------------------------ podstawa
     def reference(self, now):
+        """Podstawa z historii; gdy historia jej nie daje (np. ktoś jest w pokoju dłużej niż 5 min i chwile
+        kalibracji wypadły z historii), używana jest ostatnia wyznaczona podstawa – tryb '(z pamięci)'."""
+        ref = self._compute_reference(now)
+        if ref is not None:
+            ref["t"] = now
+            self.last_ref = ref
+            return ref
+        if self.last_ref is not None:
+            return {**self.last_ref, "mode": self.last_ref["mode"].split(" (")[0] + " (z pamięci)"}
+        return None
+
+    def _compute_reference(self, now):
         recs = [r for r in self.history if r["t"] < now - EXCL_S]
         empty = [r for r in recs if r.get("state") == "empty"]
         if len(empty) >= MIN_EMPTY_S:
@@ -347,18 +407,20 @@ class Engine:
         speed = float(np.percentile(F4[act4], 90) * LAMBDA) if act4.sum() >= 3 else None
         rec["af"] = float((np.array(rec["E"]) > FL.T_ACTIVE_E * ref["E"]).mean()) if rec["E"] else 0.0
 
-        raw_p = dev > FL.T_PRESENCE_DEV or af >= FL.T_PRESENCE_ACTIVE or er4 >= T_PRES_ENERGY_RT
-        self.raw_present.append(raw_p)
-        if not self.present and sum(self.raw_present) >= 2:
-            self.present = True
-        elif self.present and not any(self.raw_present) and len(self.raw_present) == 3:
-            self.present = False
-        moving = self.present and af >= FL.T_MOVING_ACTIVE
-        self.raw_multi.append(self.present and er6 >= FL.T_MULTI_ENERGY)
-        multi = self.present and sum(self.raw_multi) >= 2
+        # surowe wyniki tej sekundy
         mov_hist = [r["er"] for r in self.history if r.get("state") == "moving" and r.get("er")]
         rel = er4 / np.median(mov_hist) if len(mov_hist) >= 20 else 0
-        wzm = moving and (er6 >= T_WZM_ENERGY or (speed or 0) >= T_WZM_SPEED or rel >= T_WZM_REL)
+        raw = {"obecnosc": dev > FL.T_PRESENCE_DEV or af >= FL.T_PRESENCE_ACTIVE or er4 >= T_PRES_ENERGY_RT,
+               "ruch": af >= FL.T_MOVING_ACTIVE,
+               "wiele_osob": er6 >= FL.T_MULTI_ENERGY}
+        raw["wzmozony"] = raw["ruch"] and (er6 >= T_WZM_ENERGY or (speed or 0) >= T_WZM_SPEED or rel >= T_WZM_REL)
+        # potwierdzone stany (N kolejnych zgodnych sekund)
+        st = {k: self.deb[k].update(v) for k, v in raw.items()}
+        moving = st["ruch"]
+        self.present = st["obecnosc"] or moving
+        multi = self.present and st["wiele_osob"]
+        wzm = moving and st["wzmozony"]
+        out["raw"] = raw
         sure_empty = dev < 0.5 * FL.T_PRESENCE_DEV and af < 0.05 and er4 < 1.3
         rec["state"] = "moving" if moving else "present" if self.present else "empty" if sure_empty else "uncertain"
         rec["er"] = er4
@@ -382,6 +444,27 @@ class Engine:
         # --- anomalie
         self._anomalies(rec, ref, now, out, dev, moving, speed, multi)
         return self._finish(out, rec)
+
+    def _confirm_anomalies(self, found, out):
+        """found: lista (klucz, tekst). Anomalia pojawia się po DEBOUNCE['anomalia']['on'] kolejnych sekundach
+        i znika po ['off'] kolejnych sekundach nieobecności (zdarzenia jednorazowe – od razu)."""
+        n_on, n_off = DEBOUNCE["anomalia"]["on"], DEBOUNCE["anomalia"]["off"]
+        cur = dict(found)
+        for k in set(self.anom_count) | set(cur) | set(self.anom_active):
+            if k in cur:
+                self.anom_count[k] += 1
+                self.anom_miss[k] = 0
+                if k.startswith(ANOM_IMMEDIATE) or self.anom_count[k] >= n_on:
+                    self.anom_active[k] = cur[k]
+            else:
+                self.anom_count.pop(k, None)
+                if k in self.anom_active:
+                    self.anom_miss[k] = self.anom_miss.get(k, 0) + 1
+                    if k.startswith(ANOM_IMMEDIATE) or self.anom_miss[k] >= n_off:
+                        del self.anom_active[k]
+                        self.anom_miss.pop(k, None)
+        out["anomalies"] += list(self.anom_active.values())
+        out["anomaly_keys"] = sorted(self.anom_active)
 
     def _entries(self, rec, ref, now, out):
         E, _, T = self._frames(rec, now - 25)
@@ -423,36 +506,36 @@ class Engine:
         return n * HOP_S
 
     def _anomalies(self, rec, ref, now, out, dev, moving, speed, multi):
-        an = out["anomalies"]
+        found = []
         lp = rec["links"][self.primary]
         rp = ref["links"][self.primary]
         if rp["rate"] >= 10 and lp["n"] < 0.6 * rp["rate"]:
-            an.append(f"spadek pakietów na {self.primary}: {lp['n']}/s (zwykle {rp['rate']:.0f}/s)")
+            found.append(("spadek_pakietow", f"spadek pakietów na {self.primary}: {lp['n']}/s (zwykle {rp['rate']:.0f}/s)"))
         for l in self.links.values():
             if l.name != self.primary and l.n_total > 50 and l.last_t is not None and now - l.last_t > 5:
-                an.append(f"brak pakietów na {l.name} od {now - l.last_t:.0f} s")
+                found.append((f"brak_pakietow_{l.name}", f"brak pakietów na {l.name} od {now - l.last_t:.0f} s"))
         if abs(lp["rssi"] - rp["rssi"]) >= 3:
-            an.append(f"RSSI {self.primary} zmienione o {lp['rssi'] - rp['rssi']:+.0f} dB względem podstawy"
-                      + (" (zasłonięcie / ktoś przy antenie)" if self.present else " (zmiana tła)"))
+            found.append(("rssi_podstawa", f"RSSI {self.primary} zmienione o {lp['rssi'] - rp['rssi']:+.0f} dB względem podstawy"
+                      + (" (zasłonięcie / ktoś przy antenie)" if self.present else " (zmiana tła)")))
         recent = [r for r in self.history if r["t"] >= now - 60 and self.primary in r["links"]]
         if len(recent) >= 20:
             med = np.median([r["links"][self.primary]["rssi"] for r in recent])
             if abs(lp["rssi"] - med) >= 4 and abs(lp["rssi"] - rp["rssi"]) < 3:
-                an.append(f"nagła zmiana RSSI o {lp['rssi'] - med:+.0f} dB względem ostatniej minuty")
+                found.append(("rssi_nagla", f"nagła zmiana RSSI o {lp['rssi'] - med:+.0f} dB względem ostatniej minuty"))
         if rec["foreign"] > 0.3:
-            an.append(f"{100 * rec['foreign']:.0f}% pakietów od obcych nadawców (zakłócenia na kanale)")
+            found.append(("obcy_nadawcy", f"{100 * rec['foreign']:.0f}% pakietów od obcych nadawców (zakłócenia na kanale)"))
         if self.doors and now - self.doors[-1] <= 3 and not moving and not any(
                 r.get("state") == "moving" for r in self.history if r["t"] >= self.doors[-1] - 2):
-            an.append(f"skokowa zmiana kanału bez ruchu ({datetime.fromtimestamp(self.doors[-1]).strftime('%H:%M:%S')}) – drzwi? przestawienie?")
+            found.append(("skok_kanalu", f"skokowa zmiana kanału bez ruchu ({datetime.fromtimestamp(self.doors[-1]).strftime('%H:%M:%S')}) – drzwi? przestawienie?"))
         if dev > 100 and not moving:
-            an.append(f"bardzo duża trwała zmiana kanału ({dev:.0f}× szumu podstawy) bez ruchu – ktoś tuż przy antenie "
-                      f"lub przestawione urządzenie")
+            found.append(("duza_zmiana_kanalu", f"bardzo duża trwała zmiana kanału ({dev:.0f}× szumu podstawy) bez ruchu – ktoś tuż przy antenie "
+                      f"lub przestawione urządzenie"))
         for l in self.links.values():
             if l.name == self.primary or l.name not in rec["links"] or l.name not in ref["links"]:
                 continue
             r = rec["links"][l.name]["mi"] / max(ref["links"][l.name]["mi"], 1e-9)
             if r > 2.0 and not moving:
-                an.append(f"{l.name} widzi ruch (×{r:.1f}), łącze główne nie – ruch poza strefą łącza głównego")
+                found.append((f"ruch_poza_lacze_{l.name}", f"{l.name} widzi ruch (×{r:.1f}), łącze główne nie – ruch poza strefą łącza głównego"))
         # przestawienie podstawy przy trwałej zmianie tła
         if self.present and not moving:
             run = self._static_run("present", now)
@@ -462,8 +545,10 @@ class Engine:
                         r["state"] = "empty"
                 rec["state"] = "empty"
                 self.present = False
-                self.raw_present.clear()
-                an.append(f"zmiana otoczenia: {run:.0f} s trwałej zmiany kanału bez ruchu – nowa podstawa")
+                for d in self.deb.values():
+                    d.reset(False)
+                found.append(("zmiana_otoczenia", f"zmiana otoczenia: {run:.0f} s trwałej zmiany kanału bez ruchu – nowa podstawa"))
+        self._confirm_anomalies(found, out)
 
     def _finish(self, out, rec):
         if rec is not None:

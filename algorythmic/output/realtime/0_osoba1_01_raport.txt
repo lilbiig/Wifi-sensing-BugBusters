@@ -1,0 +1,110 @@
+Raport flag CSI – ../esp_workshop/data/20261201_1605/0/0_osoba1_01.csv
+Początek 2026-12-01 16:06:15, długość 10:00, łącza: STA→RX1, STA→RX2, TX2→RX2 (główne STA→RX1)
+Potwierdzanie (kolejne sekundy włącz/wyłącz): obecnosc 2/6, ruch 2/2, wiele_osob 3/2, wzmozony 2/2, anomalia 3/6
+Flaga zmienia się dopiero, gdy surowy wynik utrzyma się przez tyle kolejnych sekund; decyzje mają ok. 1–2 s opóźnienia (Doppler).
+
+16:06:16  czas 00:01  podstawa: identyfikacja łączy
+16:06:18  czas 00:03  podstawa: kalibracja
+16:06:27  czas 00:12  podstawa: tło startowe
+16:06:27  czas 00:12  zmieniły się flagi na: nikogo nie ma
+16:06:27  czas 00:12  anomalie: brak
+16:06:28  czas 00:13  zmieniły się flagi na: ktoś jest, ktoś idzie
+16:06:32  czas 00:17  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba
+16:06:35  czas 00:20  zmieniły się flagi na: ktoś jest, ktoś idzie
+16:06:36  czas 00:21  zmieniły się flagi na: ktoś jest
+16:06:42  czas 00:27  zmieniły się flagi na: nikogo nie ma
+16:06:46  czas 00:31  zmieniły się flagi na: ktoś jest
+16:06:55  czas 00:40  zmieniły się flagi na: ktoś jest, ktoś idzie
+16:07:00  czas 00:45  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba
+16:07:09  czas 00:54  zmieniły się flagi na: ktoś jest, ktoś idzie
+16:07:12  czas 00:57  zmieniły się flagi na: ktoś jest
+16:07:33  czas 01:18  zmieniły się flagi na: nikogo nie ma
+16:07:35  czas 01:20  zmieniły się flagi na: ktoś jest
+16:07:46  czas 01:31  zdarzenie: weszło więcej niż jedna osoba (ruch od 16:07:42)
+16:07:46  czas 01:31  zmieniły się flagi na: ktoś jest, ktoś idzie
+16:07:51  czas 01:36  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba
+16:08:03  czas 01:48  zmieniły się flagi na: ktoś jest, ktoś idzie
+16:08:10  czas 01:55  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba
+16:08:11  czas 01:56  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba, wzmożony ruch
+16:08:17  czas 02:02  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba
+16:08:21  czas 02:06  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba, wzmożony ruch
+16:08:38  czas 02:23  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba
+16:08:39  czas 02:24  anomalie: RSSI STA→RX1 zmienione o -4 dB względem podstawy (zasłonięcie / ktoś przy antenie)
+16:08:41  czas 02:26  zmieniły się flagi na: ktoś jest, ktoś idzie
+16:08:42  czas 02:27  zmieniły się flagi na: ktoś jest
+16:08:55  czas 02:40  zmieniły się flagi na: ktoś jest, ktoś idzie, wzmożony ruch
+16:08:57  czas 02:42  zdarzenie: weszło więcej niż jedna osoba (ruch od 16:08:31)
+16:08:58  czas 02:43  zmieniły się flagi na: ktoś jest
+16:09:01  czas 02:46  zdarzenie: weszło więcej niż jedna osoba (ruch od 16:08:57)
+16:09:01  czas 02:46  zmieniły się flagi na: ktoś jest, ktoś idzie, wzmożony ruch
+16:09:03  czas 02:48  zmieniły się flagi na: ktoś jest, ktoś idzie
+16:09:04  czas 02:49  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba
+16:09:06  czas 02:51  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba, wzmożony ruch
+16:09:08  czas 02:53  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba
+16:09:10  czas 02:55  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba, wzmożony ruch
+16:09:18  czas 03:03  zmieniły się flagi na: ktoś jest, ktoś idzie, wzmożony ruch
+16:09:34  czas 03:19  zmieniły się flagi na: ktoś jest, ktoś idzie
+16:09:38  czas 03:23  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba
+16:09:39  czas 03:24  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba, wzmożony ruch
+16:09:41  czas 03:26  anomalie: brak
+16:09:54  czas 03:39  zmieniły się flagi na: ktoś jest, ktoś idzie
+16:09:56  czas 03:41  zdarzenie: weszła jedna osoba (ruch od 16:09:51)
+16:10:04  czas 03:49  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba
+16:10:08  czas 03:53  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba, wzmożony ruch
+16:10:10  czas 03:55  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba
+16:10:12  czas 03:57  zmieniły się flagi na: ktoś jest, ktoś idzie
+16:10:13  czas 03:58  zmieniły się flagi na: ktoś jest
+16:10:16  czas 04:01  anomalie: skokowa zmiana kanału bez ruchu (16:10:14) – drzwi? przestawienie?
+16:10:18  czas 04:03  anomalie: brak
+16:10:22  czas 04:07  zdarzenie: weszło więcej niż jedna osoba (ruch od 16:10:17)
+16:10:22  czas 04:07  zmieniły się flagi na: ktoś jest, ktoś idzie
+16:10:25  czas 04:10  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba, wzmożony ruch
+16:10:32  czas 04:17  zmieniły się flagi na: ktoś jest, ktoś idzie
+16:10:33  czas 04:18  zmieniły się flagi na: ktoś jest
+16:11:18  czas 05:03  zmieniły się flagi na: ktoś jest, ktoś idzie
+16:11:19  czas 05:04  zdarzenie: weszło więcej niż jedna osoba (ruch od 16:11:14)
+16:11:21  czas 05:06  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba
+16:11:22  czas 05:07  podstawa: tło startowe (z pamięci)
+16:11:25  czas 05:10  zmieniły się flagi na: ktoś jest, ktoś idzie
+16:11:26  czas 05:11  zmieniły się flagi na: ktoś jest
+16:11:31  czas 05:16  zdarzenie: weszło więcej niż jedna osoba (ruch od 16:11:27)
+16:11:31  czas 05:16  zmieniły się flagi na: ktoś jest, ktoś idzie
+16:11:34  czas 05:19  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba, wzmożony ruch
+16:11:40  czas 05:25  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba
+16:11:41  czas 05:26  zmieniły się flagi na: ktoś jest, ktoś idzie
+16:11:44  czas 05:29  zmieniły się flagi na: ktoś jest
+16:12:01  czas 05:46  zmieniły się flagi na: nikogo nie ma
+16:12:05  czas 05:50  zmieniły się flagi na: ktoś jest
+16:13:03  czas 06:48  zmieniły się flagi na: ktoś jest, ktoś idzie
+16:13:09  czas 06:54  zmieniły się flagi na: ktoś jest
+16:13:15  czas 07:00  zmieniły się flagi na: nikogo nie ma
+16:13:22  czas 07:07  zmieniły się flagi na: ktoś jest, ktoś idzie
+16:13:23  czas 07:08  zdarzenie: weszło więcej niż jedna osoba (ruch od 16:13:18)
+16:13:31  czas 07:16  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba
+16:13:37  czas 07:22  zmieniły się flagi na: ktoś jest, ktoś idzie
+16:13:39  czas 07:24  zmieniły się flagi na: ktoś jest
+16:15:06  czas 08:51  zmieniły się flagi na: ktoś jest, ktoś idzie
+16:15:11  czas 08:56  zmieniły się flagi na: ktoś jest
+16:15:18  czas 09:03  zmieniły się flagi na: ktoś jest, ktoś idzie
+16:15:22  czas 09:07  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba
+16:15:23  czas 09:08  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba, wzmożony ruch
+16:15:35  czas 09:20  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba
+16:15:38  czas 09:23  zmieniły się flagi na: ktoś jest, ktoś idzie
+16:15:43  czas 09:28  zdarzenie: weszło więcej niż jedna osoba (ruch od 16:15:38)
+16:15:46  czas 09:31  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba
+16:15:49  czas 09:34  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba, wzmożony ruch
+16:15:52  czas 09:37  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba
+16:15:54  czas 09:39  zmieniły się flagi na: ktoś jest
+16:15:59  czas 09:44  zmieniły się flagi na: nikogo nie ma
+16:16:02  czas 09:47  podstawa: tło startowe
+16:16:04  czas 09:49  podstawa: pusty pokój
+16:16:14  czas 09:59  zmieniły się flagi na: ktoś jest
+16:16:15  czas 10:00  zmieniły się flagi na: ktoś jest, ktoś idzie
+
+Podsumowanie (z 589 s z decyzją):
+  nikogo nie ma                        33 s  (6%)
+  ktoś jest                           556 s  (94%)
+  więcej niż jedna osoba              141 s  (24%)
+  ktoś idzie                          253 s  (43%)
+  idzie więcej niż jedna osoba        141 s  (24%)
+  wzmożony ruch                        99 s  (17%)

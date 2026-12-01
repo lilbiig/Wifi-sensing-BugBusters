@@ -11,6 +11,8 @@ informacje wyłącznie metodami przetwarzania sygnału, ze stałymi progami.
 .venv/bin/python run_analysis.py        # pełny raport z wykresami           (~30 s)
 .venv/bin/python realtime.py replay ../esp_workshop/data/20261201_1318   # flagi w symulowanym czasie rzeczywistym
 .venv/bin/python realtime.py live                                       # flagi na żywo z płytek USB
+.venv/bin/python realtime.py report <plik.csv>                          # raport zmian flag -> output/realtime/
+.venv/bin/python calibrate_debounce.py                                  # dobór potwierdzania flag -> debounce.json
 ```
 
 Obie komendy przyjmują `--data <katalog>`. Wymagany układ katalogów: `<sesja>/<etykieta>/*_rx1.csv, *_rx2.csv`.
@@ -27,6 +29,8 @@ podobny pusty pokój z innej sesji, obniża pewność i zgłasza to jako anomali
 | `flags.py` | flagi opisowe per nagranie, z pewnością i dowodami |
 | `realtime.py` | CLI czasu rzeczywistego: `live` (porty USB) i `replay` (nagrania jako ciągły strumień) |
 | `rt_engine.py` | silnik: bufory łączy, 5-minutowa historia, podstawa adaptacyjna, flagi, zdarzenia, anomalie |
+| `calibrate_debounce.py` | dobór liczby sekund potwierdzających flagę na nagraniach z etykietami → `debounce.json` |
+| `debounce.json` | aktualne wartości potwierdzania (czytane przez `rt_engine.py`) |
 | `rt_sources.py` | źródła pakietów: odtwarzanie CSV (wszystkie formaty z esp_workshop) i porty szeregowe |
 | `output/report.md` | raport z pełnej analizy z wykresami w `output/figures/`, `results.json` |
 | `output/flags/` | `flags.csv` (tabela), `flags.md` (z uzasadnieniami), `flags.json` (wszystko) |
@@ -113,11 +117,47 @@ się to z etykietą folderu.
   od startu, które nie były oznaczone jako obecność, i uaktualnia się ona co sekundę. Flagi znaczą wtedy
   „zmiana względem poprzednich chwil”. Gdy uzbiera się 8 s pewnego „pusto”, tryb przechodzi na *pusty pokój*.
   Jeśli ktoś był w pokoju od startu, system potraktuje to jako tło. Wykryje dopiero zmiany.
+* Jeśli przez całe 5 minut nie było chwili pustego pokoju i chwile kalibracji wypadną z historii, system używa
+  ostatniej wyznaczonej podstawy: tryb „(z pamięci)”, zapisywany też w pliku stanu. Nie kalibruje się wtedy
+  od nowa przy ludziach w pokoju.
 * Do podstawy nie trafiają sekundy z obecnością, ruchem ani niepewne, więc nieruchoma osoba nie „znika”.
   Przy trwałej zmianie kanału bez żadnego ruchu przez 3 min podstawa jest przestawiana
   (anomalia „zmiana otoczenia”).
 * Szum podstawy liczony jest odpornie: spójna większość rekordów i odchylenie każdej pary sekund od mediany
   pozostałych. Dzięki temu kilka sekund z osobą w kalibracji nie psuje odniesienia.
+
+### Potwierdzanie flag (odporność na błędy pomiarowe)
+
+Każda flaga ma licznik. Stan zmienia się dopiero wtedy, gdy surowy wynik powtórzy się przez **N kolejnych
+sekund**. Osobne N obowiązuje przy włączaniu i przy wyłączaniu. N dobiera `calibrate_debounce.py` na nagraniach
+z etykietami (sesje 1305, 1318, 1341 i strefy `sala1`). Liczy on serie błędnych surowych wyników otoczone
+poprawnymi w obrębie jednego nagrania, czyli chwilowe zakłócenia, i przyjmuje N = najdłuższa taka seria + 1
+(najmniej 2, najwięcej 6 s):
+
+| flagi | N włącz | N wyłącz | skąd |
+|---|---|---|---|
+| obecność (ktoś jest / nikogo nie ma) | 2 | 6 | chwilowe zaniki obecności trwały do 16 s → limit 6 s |
+| ruch (ktoś idzie) | 2 | 2 | jeden 1-sekundowy fałszywy alarm |
+| więcej niż jedna osoba | 3 | 2 | jeden 2-sekundowy fałszywy alarm |
+| wzmożony ruch | 2 | 2 | brak etykiet, jak ruch |
+| anomalie | 3 | 6 | brak etykiet, najdłuższe z powyższych; zdarzenia jednorazowe (skok kanału, brak pakietów) od razu |
+
+Błędne sekundy na tych nagraniach: obecność 16% → 8%, więcej osób 1% → 0%, ruch bez zmian (3%).
+Pozostałe błędy są systematyczne: osoby z danego miejsca nie widać przez całe nagranie. Szczegóły są w
+`output/realtime/debounce_calibration.md`. Ceną jest opóźnienie, bo flaga zmienia się N sekund po fakcie,
+a do tego dochodzi ok. 1–2 s opóźnienia Dopplera.
+
+### Raport zmian flag
+
+`realtime.py report plik.csv` zapisuje `output/realtime/<nazwa>_raport.txt` z wpisami:
+
+```
+16:07:46  czas 01:31  zdarzenie: weszło więcej niż jedna osoba (ruch od 16:07:42)
+16:07:51  czas 01:36  zmieniły się flagi na: ktoś jest, więcej niż jedna osoba, ktoś idzie, idzie więcej niż jedna osoba
+16:08:39  czas 02:24  anomalie: RSSI STA→RX1 zmienione o -4 dB względem podstawy (zasłonięcie / ktoś przy antenie)
+```
+
+„czas” to czas od początku nagrania. Na końcu raportu jest podsumowanie, przez ile sekund była ustawiona każda flaga.
 
 ### Flagi na żywo
 

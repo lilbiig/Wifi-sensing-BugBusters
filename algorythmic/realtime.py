@@ -119,6 +119,76 @@ def summary(stats, order):
         print(f"{name:28s} {st['n']:4d} " + " ".join(cells) + f"  {ev}")
 
 
+NAMES_PL = {"nikogo_nie_ma": "nikogo nie ma", "ktos_jest": "ktoś jest", "wiecej_niz_jedna_osoba": "więcej niż jedna osoba",
+            "ktos_idzie": "ktoś idzie", "idzie_wiecej_niz_jedna": "idzie więcej niż jedna osoba",
+            "wzmozony_ruch": "wzmożony ruch", "weszla_jedna_osoba": "weszła jedna osoba",
+            "weszlo_wiecej_niz_jedna": "weszło więcej niż jedna osoba"}
+STATE_FLAGS = ["nikogo_nie_ma", "ktos_jest", "wiecej_niz_jedna_osoba", "ktos_idzie", "idzie_wiecej_niz_jedna",
+               "wzmozony_ruch"]
+
+
+def make_report(paths, out_path, args):
+    """Raport zmian flag: 'godzina  czas mm:ss  zmieniły się flagi na: …' (tylko potwierdzone zmiany)."""
+    src = ReplaySource(paths, speed=0, order="time", keep_gaps=True)
+    eng = E.Engine(sta_mac=args.sta_mac, state_path=args.state, hist_s=args.history, log=lambda s: None)
+    t_first = src.timeline[0][0]
+    clock = lambda t: E.datetime.fromtimestamp(t).strftime("%H:%M:%S")  # noqa: E731
+
+    def el(t):
+        d = max(0, int(round(t - t_first)))
+        return f"{d // 3600:d}:{d % 3600 // 60:02d}:{d % 60:02d}" if d >= 3600 else f"{d // 60:02d}:{d % 60:02d}"
+
+    lines, prev_flags, prev_anoms, prev_mode = [], None, None, None
+    dur = Counter()
+    last_t = None
+    next_hop = None
+    for t, pkt, _ in src:
+        if next_hop is None:
+            next_hop = t + E.HOP_S
+        while t >= next_hop:
+            out = eng.step(next_hop)
+            mode = out.get("mode")
+            if mode != prev_mode:
+                lines.append(f"{clock(next_hop)}  czas {el(next_hop)}  podstawa: {mode}")
+                prev_mode = mode
+            if mode not in ("kalibracja", "identyfikacja łączy"):
+                flags = tuple(k for k in STATE_FLAGS if out["flags"].get(k))
+                anoms = tuple(out.get("anomaly_keys", []))
+                for ev in out["events"]:
+                    lines.append(f"{clock(next_hop)}  czas {el(next_hop)}  zdarzenie: "
+                                 f"{NAMES_PL[ev['event']]}{' (korekta)' if ev.get('update') else ''} "
+                                 f"(ruch od {clock(ev['t'])})")
+                if flags != prev_flags:
+                    lines.append(f"{clock(next_hop)}  czas {el(next_hop)}  zmieniły się flagi na: "
+                                 + ", ".join(NAMES_PL[k] for k in flags))
+                    prev_flags = flags
+                if anoms != prev_anoms:
+                    txt = "; ".join(out["anomalies"]) if out["anomalies"] else "brak"
+                    lines.append(f"{clock(next_hop)}  czas {el(next_hop)}  anomalie: {txt}")
+                    prev_anoms = anoms
+                for k in flags:
+                    dur[k] += E.HOP_S
+                dur["_decided"] += E.HOP_S
+            last_t = next_hop
+            next_hop += E.HOP_S
+        if pkt is not None:
+            eng.ingest(pkt)
+
+    total = dur.pop("_decided", 0)
+    head = [f"Raport flag CSI – {', '.join(os.path.relpath(f, ROOT) for r in src.recs for f in r['files'])}",
+            f"Początek {E.datetime.fromtimestamp(t_first).strftime('%Y-%m-%d %H:%M:%S')}, długość {el(last_t)}, "
+            f"łącza: {', '.join(l.name for l in eng.links.values())} (główne {eng.primary})",
+            "Potwierdzanie (kolejne sekundy włącz/wyłącz): " + ", ".join(
+                f"{k} {v['on']}/{v['off']}" for k, v in E.DEBOUNCE.items()),
+            "Flaga zmienia się dopiero, gdy surowy wynik utrzyma się przez tyle kolejnych sekund; "
+            "decyzje mają ok. 1–2 s opóźnienia (Doppler).", ""]
+    tail = ["", f"Podsumowanie (z {total:.0f} s z decyzją):"] + [
+        f"  {NAMES_PL[k]:32s} {dur[k]:6.0f} s  ({100 * dur[k] / max(total, 1):.0f}%)" for k in STATE_FLAGS]
+    with open(out_path, "w") as fh:
+        fh.write("\n".join(head + lines + tail) + "\n")
+    return out_path, len(lines)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="mode", required=True)
@@ -129,11 +199,15 @@ def main():
     rp.add_argument("--keep-gaps", action="store_true", help="zachowaj prawdziwe przerwy między nagraniami")
     rp.add_argument("--state", default=None, help="plik historii (domyślnie brak – start od zera)")
     rp.add_argument("--no-truth", action="store_true", help="nie pokazuj etykiety nagrania")
+    rr = sub.add_parser("report", help="raport zmian flag z nagrania (plik tekstowy)")
+    rr.add_argument("paths", nargs="+")
+    rr.add_argument("--out", help="plik wynikowy (domyślnie output/realtime/<nazwa>_raport.txt)")
+    rr.add_argument("--state", default=None)
     lp = sub.add_parser("live", help="czas rzeczywisty z odbiorników USB")
     lp.add_argument("--rx", action="append", default=[], metavar="RX1=PORT")
     lp.add_argument("-b", "--baud", type=int, default=921600)
     lp.add_argument("--state", default=os.path.join(ROOT, "state", "live_state.json"))
-    for p in (rp, lp):
+    for p in (rp, lp, rr):
         p.add_argument("--changes-only", action="store_true", help="wypisuj tylko zmiany flag i zdarzenia")
         p.add_argument("--log", help="dopisuj pełne wyniki (JSONL) do pliku")
         p.add_argument("--sta-mac", help="MAC nadajnika (domyślnie wykrywany)")
@@ -142,6 +216,13 @@ def main():
 
     eng = E.Engine(sta_mac=args.sta_mac, state_path=args.state, hist_s=args.history,
                    log=lambda s: print(f"{D}{s}{N}", flush=True))
+    if args.mode == "report":
+        name = os.path.splitext(os.path.basename(args.paths[0].rstrip("/")))[0]
+        out = args.out or os.path.join(ROOT, "output", "realtime", f"{name}_raport.txt")
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        path, n = make_report(args.paths, out, args)
+        print(f"Zapisano {path} ({n} wpisów)")
+        return
     if args.mode == "replay":
         src = ReplaySource(args.paths, speed=args.speed, order=args.order, keep_gaps=args.keep_gaps)
         print(f"{D}# odtwarzanie: {src.describe()}, prędkość {'max' if args.speed == 0 else f'{args.speed}×'}{N}")
