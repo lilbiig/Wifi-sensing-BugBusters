@@ -24,7 +24,7 @@ class ClassicClassifier(ABC):
     name: str = "base"
 
     @abstractmethod
-    def fit(self, X: np.ndarray, y: np.ndarray) -> ClassicClassifier: ...
+    def fit(self, X: np.ndarray, y: np.ndarray, num_classes: int | None = None) -> ClassicClassifier: ...
 
     @abstractmethod
     def predict_proba(self, X: np.ndarray) -> np.ndarray: ...
@@ -56,10 +56,10 @@ class KNNClassifier(ClassicClassifier):
         norms = np.linalg.norm(X, axis=1, keepdims=True)
         return X / np.maximum(norms, 1e-8)
 
-    def fit(self, X: np.ndarray, y: np.ndarray) -> KNNClassifier:
+    def fit(self, X: np.ndarray, y: np.ndarray, num_classes: int | None = None) -> KNNClassifier:
         self.X_train = self._l2_norm(X.astype(np.float32))
         self.y_train = y.astype(np.int64)
-        self.num_classes = int(y.max()) + 1
+        self.num_classes = max(int(y.max()) + 1, int(num_classes or 0))
         return self
 
     def predict_proba(self, X: np.ndarray) -> np.ndarray:
@@ -117,14 +117,14 @@ class LogisticRegressionClassifier(ClassicClassifier):
         assert self.mean is not None and self.std is not None
         return (X - self.mean) / self.std
 
-    def fit(self, X: np.ndarray, y: np.ndarray) -> LogisticRegressionClassifier:
+    def fit(self, X: np.ndarray, y: np.ndarray, num_classes: int | None = None) -> LogisticRegressionClassifier:
         X64 = X.astype(np.float64)
         self.mean = X64.mean(axis=0, keepdims=True)
         self.std = np.where(X64.std(axis=0, keepdims=True) < 1e-7, 1.0, X64.std(axis=0, keepdims=True))
         Xs = self._standardize(X64)
 
         N, D = Xs.shape
-        K = int(y.max()) + 1
+        K = max(int(y.max()) + 1, int(num_classes or 0))
         Y_onehot = np.eye(K, dtype=np.float64)[y]
         l2_lambda = 1.0 / max(self.reg_c * N, 1e-8)
 
@@ -193,7 +193,7 @@ class RidgeClassifier(ClassicClassifier):
         self.W: np.ndarray | None = None
         self.b: np.ndarray | None = None
 
-    def fit(self, X: np.ndarray, y: np.ndarray) -> RidgeClassifier:
+    def fit(self, X: np.ndarray, y: np.ndarray, num_classes: int | None = None) -> RidgeClassifier:
         X64 = X.astype(np.float64)
         self.mean = X64.mean(axis=0, keepdims=True)
         raw_std = X64.std(axis=0, keepdims=True)
@@ -201,7 +201,7 @@ class RidgeClassifier(ClassicClassifier):
         Xs = (X64 - self.mean) / self.std
 
         N, D = Xs.shape
-        K = int(y.max()) + 1
+        K = max(int(y.max()) + 1, int(num_classes or 0))
         Y = np.eye(K, dtype=np.float64)[y]
         y_mean = Y.mean(axis=0)
         Y_centered = Y - y_mean
@@ -259,7 +259,7 @@ class RidgeCVClassifier(RidgeClassifier):
             else np.logspace(-3, 3, 10, dtype=np.float64)
         )
 
-    def fit(self, X: np.ndarray, y: np.ndarray) -> RidgeCVClassifier:
+    def fit(self, X: np.ndarray, y: np.ndarray, num_classes: int | None = None) -> RidgeCVClassifier:
         X64 = X.astype(np.float64)
         self.mean = X64.mean(axis=0, keepdims=True)
         raw_std = X64.std(axis=0, keepdims=True)
@@ -267,7 +267,7 @@ class RidgeCVClassifier(RidgeClassifier):
         Xs = (X64 - self.mean) / self.std
 
         N, _ = Xs.shape
-        K = int(y.max()) + 1
+        K = max(int(y.max()) + 1, int(num_classes or 0))
         Y = np.eye(K, dtype=np.float64)[y]
         y_mean = Y.mean(axis=0)
         Y_centered = Y - y_mean
@@ -317,9 +317,9 @@ class GaussianNBClassifier(ClassicClassifier):
         self.theta: np.ndarray | None = None  # (K, D)
         self.var: np.ndarray | None = None    # (K, D)
 
-    def fit(self, X: np.ndarray, y: np.ndarray) -> GaussianNBClassifier:
+    def fit(self, X: np.ndarray, y: np.ndarray, num_classes: int | None = None) -> GaussianNBClassifier:
         X64 = X.astype(np.float64)
-        K = int(y.max()) + 1
+        K = max(int(y.max()) + 1, int(num_classes or 0))
         D = X64.shape[1]
         eps = self.var_smoothing * float(np.var(X64, axis=0).max() + 1e-9)
 

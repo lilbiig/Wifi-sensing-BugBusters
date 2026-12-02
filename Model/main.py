@@ -41,8 +41,10 @@ from workflow_minirocket import (  # noqa: E402
     run_minirocket_workflow,
 )
 from workflow_ssl import (  # noqa: E402
+    SHDSSLBenchmarkConfig,
     SSLConfig,
     predict_with_ssl_checkpoint,
+    run_shd_ssl_fewshot_experiment,
     run_ssl_workflow,
 )
 from workflow_supervised import (  # noqa: E402
@@ -194,24 +196,59 @@ def cmd_supervised(args: argparse.Namespace) -> None:
 
 def cmd_ssl(args: argparse.Namespace) -> None:
     fcfg = _build_fetch_cfg(args)
-    scfg = SSLConfig(
+    if args.folder_cv:
+        scfg = SSLConfig(
+            ssl_method=args.ssl_method,
+            norm_mode=args.norm_mode,
+            ssl_epochs=args.ssl_epochs,
+            batch_size=args.batch_size,
+            lr=args.lr,
+            embed_dim=args.embed_dim,
+            classifier_type=args.classifier if args.classifier != "linear" else "logreg",
+            cv_folds=args.cv_folds,
+            raw_only_pretrain=args.ssl_raw_only,
+            seed=args.seed,
+        )
+        run_ssl_workflow(
+            labeled_rx1_dir=args.rx1_dir,
+            labeled_rx2_dir=args.rx2_dir,
+            raw_rx1_dir=args.raw_rx1_dir,
+            raw_rx2_dir=args.raw_rx2_dir,
+            checkpoint_path=args.checkpoint,
+            fetch_cfg=fcfg,
+            ssl_cfg=scfg,
+        )
+        return
+
+    bcfg = SHDSSLBenchmarkConfig(
+        part=args.part,
+        ssl_method=args.ssl_method,
+        norm_mode=args.norm_mode,
+        ssl_sessions_per_class=args.ssl_sessions_per_class,
+        test_sessions_per_class=args.test_sessions_per_class,
         ssl_epochs=args.ssl_epochs,
-        batch_size=args.batch_size,
-        lr=args.lr,
+        ssl_batch_size=args.batch_size,
+        ssl_lr=args.lr,
         embed_dim=args.embed_dim,
-        classifier_type=args.classifier,
-        cv_folds=args.cv_folds,
-        raw_only_pretrain=args.ssl_raw_only,
+        head_type=args.classifier,
+        shots_list=list(args.shots),
+        shot_unit=args.shot_unit,
+        repeats=args.repeats,
+        fs_epochs=args.fs_epochs,
+        fs_lr=args.fs_lr,
+        include_scratch_cnn=not args.no_scratch_cnn,
+        num_workers=args.num_workers,
         seed=args.seed,
     )
-    run_ssl_workflow(
-        labeled_rx1_dir=args.rx1_dir,
-        labeled_rx2_dir=args.rx2_dir,
-        raw_rx1_dir=args.raw_rx1_dir,
-        raw_rx2_dir=args.raw_rx2_dir,
-        checkpoint_path=args.checkpoint,
+    run_shd_ssl_fewshot_experiment(
+        shd_root=args.shd_root,
+        basis_ckpt_path=args.basis,
+        ssl_encoder_ckpt=args.ssl_encoder_ckpt,
+        out_checkpoint_path=args.checkpoint,
+        out_report_path=args.out_json,
+        cache_root=args.cache_dir,
         fetch_cfg=fcfg,
-        ssl_cfg=scfg,
+        bench_cfg=bcfg,
     )
 
 
@@ -343,7 +380,7 @@ def cmd_predict(args: argparse.Namespace) -> None:
     wf = ckpt.get("workflow", "supervised")
     if wf == "supervised":
         result = predict_with_supervised_checkpoint(args.checkpoint, args.rx1_csv, args.rx2_csv)
-    elif wf == "ssl_classic":
+    elif wf in {"ssl_classic", "ssl_linear"}:
         result = predict_with_ssl_checkpoint(args.checkpoint, args.rx1_csv, args.rx2_csv)
     elif wf == "minirocket":
         result = predict_with_minirocket_checkpoint(args.checkpoint, args.rx1_csv, args.rx2_csv)
@@ -361,9 +398,14 @@ def build_parser() -> argparse.ArgumentParser:
     default_ckpts = MODEL_DIR / "checkpoints"
     default_shd = MODEL_DIR / "SHD-HAR-Dataset-main"
     default_custom = MODEL_DIR / "20261201_1318"
+    default_basis = (
+        MODEL_DIR / "supervised_cnn_BASIS.pt"
+        if (MODEL_DIR / "supervised_cnn_BASIS.pt").exists()
+        else default_ckpts / "supervised_cnn_BASIS.pt"
+    )
 
     parser = argparse.ArgumentParser(
-        description="2-RX ESP32 Wi-Fi CSI Fetcher & Dual-Workflow Trainer (Supervised CNN + SSL/Classic)"
+        description="2-RX ESP32 Wi-Fi CSI Fetcher & Multi-Workflow Trainer"
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -479,35 +521,101 @@ def build_parser() -> argparse.ArgumentParser:
     _add_fetch_args(p_sup)
     p_sup.set_defaults(func=cmd_supervised)
 
-    # 4. ssl
-    p_ssl = sub.add_parser("ssl", help="Workflow 2: Pretrain SSL on raw CSI + fit Classic Classifier (Session-Grouped CV)")
-    p_ssl.add_argument("--rx1-dir", type=Path, default=default_data / "labeled" / "rx1")
-    p_ssl.add_argument("--rx2-dir", type=Path, default=default_data / "labeled" / "rx2")
-    p_ssl.add_argument("--raw-rx1-dir", type=Path, default=default_data / "raw" / "rx1")
-    p_ssl.add_argument("--raw-rx2-dir", type=Path, default=default_data / "raw" / "rx2")
-    p_ssl.add_argument("--checkpoint", type=Path, default=default_ckpts / "ssl_classic.pt")
-    p_ssl.add_argument("--ssl-epochs", type=int, default=25)
-    p_ssl.add_argument("--batch-size", type=int, default=32)
-    p_ssl.add_argument("--lr", type=float, default=1.5e-3)
+    # 4. ssl (2-part SHD-HAR SSL + Few-Shot Labeled Head vs supervised_cnn_BASIS.pt, arXiv:2506.12052 Alg. 1)
+    p_ssl = sub.add_parser(
+        "ssl",
+        help="Workflow 2: Part 1 Unlabeled SSL on raw SHD-HAR + Part 2 Few-Shot Labeled Head vs supervised_cnn_BASIS.pt",
+    )
+    p_ssl.add_argument("--shd-root", type=Path, default=default_shd, help="Path to SHD-HAR-Dataset-main")
+    p_ssl.add_argument("--basis", type=Path, default=default_basis, help="Main supervised reference checkpoint")
+    p_ssl.add_argument(
+        "--part",
+        type=str,
+        default="both",
+        choices=["both", "1", "2"],
+        help="'1': Part 1 unlabeled SSL pretraining only; '2': Part 2 few-shot head & eval only; 'both': run 1 then 2",
+    )
+    p_ssl.add_argument(
+        "--ssl-method",
+        type=str,
+        default="vicreg",
+        choices=["simclr", "vicreg", "barlow_twins"],
+        help="Self-supervised objective from arXiv:2506.12052 Algorithm 1 (default: vicreg)",
+    )
+    p_ssl.add_argument(
+        "--norm-mode",
+        type=str,
+        default="window_demean",
+        choices=["window_demean", "global"],
+        help="'window_demean' (default: removes static session DC offset) or 'global'",
+    )
+    p_ssl.add_argument(
+        "--ssl-sessions-per-class",
+        type=int,
+        default=0,
+        help="<=0 (default): use ENTIRE non-test raw SHD-HAR dataset (~11,790 pairs); >0: cap sessions/class",
+    )
+    p_ssl.add_argument(
+        "--test-sessions-per-class",
+        type=int,
+        default=30,
+        help="Held-out unseen test recordings/class (default: 30 -> 300 recordings, disjoint from BASIS & SSL)",
+    )
+    p_ssl.add_argument("--ssl-epochs", type=int, default=30, help="Part 1 SSL pretraining epochs (E_ssl)")
+    p_ssl.add_argument("--batch-size", type=int, default=64, help="Part 1 SSL mini-batch size")
+    p_ssl.add_argument("--lr", type=float, default=1e-3, help="Part 1 SSL learning rate (alpha_ssl)")
     p_ssl.add_argument("--embed-dim", type=int, default=128)
     p_ssl.add_argument(
         "--classifier",
         type=str,
-        default="auto",
-        choices=["auto", "knn", "logreg", "ridge", "ridgecv", "gnb"],
-        help="Downstream classic classifier head ('auto' benchmarks all & picks best CV mean)",
+        default="linear",
+        choices=["linear", "auto", "ridgecv", "logreg", "knn", "ridge", "gnb"],
+        help="Part 2 classifier head ('linear' = Alg. 1 default; 'auto' benchmarks linear+ridgecv+logreg+knn)",
     )
     p_ssl.add_argument(
-        "--cv-folds",
+        "--shots",
         type=int,
-        default=5,
-        help="Session-grouped stratified K-fold CV splits (set 1 for single session-grouped holdout)",
+        nargs="+",
+        default=[1, 5, 10, 25],
+        help="Part 2 few-shot labeled budgets per class to evaluate (e.g. --shots 1 5 10 25)",
     )
     p_ssl.add_argument(
-        "--ssl-raw-only",
-        action="store_true",
-        help="Pretrain SSL once exclusively on raw/ sessions (disjoint from labeled/) for fast CV",
+        "--shot-unit",
+        type=str,
+        default="session",
+        choices=["session", "window"],
+        help="'session' (default: k labeled recordings/class) or 'window' (n windows/class, Alg. 1 line 29)",
     )
+    p_ssl.add_argument("--repeats", type=int, default=5, help="Random few-shot draws per budget for mean +/- std")
+    p_ssl.add_argument("--fs-epochs", type=int, default=100, help="Part 2 linear head epochs (Alg. 1 E_fs=100)")
+    p_ssl.add_argument("--fs-lr", type=float, default=1e-3, help="Part 2 linear head learning rate (alpha_fs)")
+    p_ssl.add_argument(
+        "--no-scratch-cnn",
+        action="store_true",
+        help="Skip the small-data Supervised CNN from-scratch control during Part 2",
+    )
+    p_ssl.add_argument("--num-workers", type=int, default=4, help="Parallel CSV parser processes for SHD-HAR cache")
+    p_ssl.add_argument("--cache-dir", type=Path, default=default_ckpts, help="Directory for float16 SHD-HAR memmap cache")
+    p_ssl.add_argument(
+        "--ssl-encoder-ckpt",
+        type=Path,
+        default=default_ckpts / "ssl_shd_encoder.pt",
+        help="Checkpoint path for Part 1 headless SSL encoder",
+    )
+    p_ssl.add_argument("--checkpoint", type=Path, default=default_ckpts / "ssl_classic.pt")
+    p_ssl.add_argument("--out-json", type=Path, default=default_ckpts / "ssl_shd_benchmark.json")
+    # Legacy folder-CV flags preserved under --folder-cv
+    p_ssl.add_argument(
+        "--folder-cv",
+        action="store_true",
+        help="Run legacy folder-based Session-Grouped K-Fold CV on --rx1-dir / --rx2-dir instead of SHD-HAR benchmark",
+    )
+    p_ssl.add_argument("--rx1-dir", type=Path, default=default_data / "labeled" / "rx1")
+    p_ssl.add_argument("--rx2-dir", type=Path, default=default_data / "labeled" / "rx2")
+    p_ssl.add_argument("--raw-rx1-dir", type=Path, default=default_data / "raw" / "rx1")
+    p_ssl.add_argument("--raw-rx2-dir", type=Path, default=default_data / "raw" / "rx2")
+    p_ssl.add_argument("--cv-folds", type=int, default=5)
+    p_ssl.add_argument("--ssl-raw-only", action="store_true")
     p_ssl.add_argument("--seed", type=int, default=42)
     _add_fetch_args(p_ssl)
     p_ssl.set_defaults(func=cmd_ssl)
@@ -546,11 +654,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_mr.set_defaults(func=cmd_minirocket)
 
     # 6. transfer
-    default_basis = (
-        MODEL_DIR / "supervised_cnn_BASIS.pt"
-        if (MODEL_DIR / "supervised_cnn_BASIS.pt").exists()
-        else default_ckpts / "supervised_cnn_BASIS.pt"
-    )
     p_tr = sub.add_parser(
         "transfer",
         help="Workflow 4: Transfer learning (or fine-tuning) from a pretrained basis checkpoint onto current Model/data",
@@ -637,7 +740,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_fetch_args(p_both)
     p_both.set_defaults(func=cmd_both)
 
-    # 6. predict
+    # 8. predict
     p_pred = sub.add_parser("predict", help="Run inference on an RX1/RX2 CSV pair using a checkpoint")
     p_pred.add_argument("--checkpoint", type=Path, required=True)
     p_pred.add_argument("--rx1-csv", type=Path, required=True)

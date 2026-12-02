@@ -545,7 +545,7 @@ def run_transfer_workflow(
                     }
                 else:
                     clf = build_classic_classifier(name)
-                    clf.fit(Z_tr, y[tr_idx])
+                    clf.fit(Z_tr, y[tr_idx], num_classes=num_classes)
                     val_probs = clf.predict_proba(Z_val)
                     artifact = {
                         "workflow": "transfer_classic",

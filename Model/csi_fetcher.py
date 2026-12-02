@@ -506,14 +506,26 @@ def _natural_sort_key(text: str) -> list[int | str]:
 
 def _infer_label_from_stem(stem: str) -> str | None:
     """
-    Infer label from filenames like `walk_session01.csv` -> `walk`, `clap12.csv` -> `clap`,
-    or `rx1_sit_02.csv` -> `sit`. Returns None if unlabeled (`raw_01`, `unlabeled_01`).
+    Infer label from filenames while preserving compound labels:
+      - `walk_2p_01.csv`     -> `walk_2p`
+      - `walk_session01.csv` -> `walk`
+      - `clap12.csv`         -> `clap`
+      - `rx1_sit_02.csv`     -> `sit`
+      - `raw_01.csv`         -> `None`
     """
     parts = [p for p in re.split(r"[_\-\s]+", stem.lower()) if p]
     parts = [p for p in parts if p not in {"rx1", "rx2", "rx", "front", "side", "csi"}]
+    while parts and (
+        parts[-1].isdigit()
+        or re.fullmatch(r"(session|capture|rep|take|clip|part)\d*", parts[-1]) is not None
+    ):
+        parts.pop()
     if not parts:
         return None
-    head = re.sub(r"\d+$", "", parts[0])
+    if len(parts) == 1:
+        head = re.sub(r"\d+$", "", parts[0])
+    else:
+        head = "_".join(parts)
     if not head or head in {"raw", "unlabeled", "unlabelled", "session", "capture", "data"}:
         return None
     return head
@@ -673,29 +685,63 @@ def load_dual_rx_dataset(
 
 @dataclass(slots=True)
 class ChannelNormalizer:
-    """Per-channel mean/std normalizer computed on training windows."""
+    """
+    CSI Normalizer supporting two modes:
+      - `global` (default): per-channel mean/std across `(N, T, S)`.
+      - `window_demean`: subtracts each window's temporal mean per `(channel, subcarrier)`
+        along `T` (removing static room/session multipath offset without erasing empty-room
+        low variance), then scales by one dataset-level scalar per modality (`amp` / `phase`).
+    """
 
     mean: np.ndarray  # shape (1, C, 1, 1)
     std: np.ndarray   # shape (1, C, 1, 1)
+    norm_mode: str = "global"
 
     @classmethod
-    def fit(cls, X: np.ndarray) -> ChannelNormalizer:
+    def fit(cls, X: np.ndarray, norm_mode: str = "global") -> ChannelNormalizer:
+        C = int(X.shape[1])
+        if norm_mode == "window_demean":
+            x_dem = X - X.mean(axis=2, keepdims=True)
+            mean = np.zeros((1, C, 1, 1), dtype=np.float32)
+            std = np.ones((1, C, 1, 1), dtype=np.float32)
+            if C == 4:
+                amp_s = max(float(x_dem[:, [0, 2], :, :].std()), 1e-6)
+                pha_s = max(float(x_dem[:, [1, 3], :, :].std()), 1e-6)
+                std[0, 0, 0, 0] = amp_s
+                std[0, 2, 0, 0] = amp_s
+                std[0, 1, 0, 0] = pha_s
+                std[0, 3, 0, 0] = pha_s
+            else:
+                s = max(float(x_dem.std()), 1e-6)
+                std.fill(s)
+            return cls(mean=mean, std=std, norm_mode="window_demean")
+        if norm_mode != "global":
+            raise ValueError(f"Unsupported norm_mode='{norm_mode}'. Expected 'global' or 'window_demean'.")
+
         mean = X.mean(axis=(0, 2, 3), keepdims=True).astype(np.float32)
         std = X.std(axis=(0, 2, 3), keepdims=True).astype(np.float32)
         std = np.where(std < 1e-6, 1.0, std)
-        return cls(mean=mean, std=std)
+        return cls(mean=mean, std=std, norm_mode="global")
 
     def transform(self, X: np.ndarray) -> np.ndarray:
+        if self.norm_mode == "window_demean":
+            x_dem = X - X.mean(axis=2, keepdims=True)
+            return (x_dem / self.std).astype(np.float32)
         return ((X - self.mean) / self.std).astype(np.float32)
 
-    def to_dict(self) -> dict[str, list]:
-        return {"mean": self.mean.tolist(), "std": self.std.tolist()}
+    def to_dict(self) -> dict[str, list | str]:
+        return {
+            "mean": self.mean.tolist(),
+            "std": self.std.tolist(),
+            "norm_mode": self.norm_mode,
+        }
 
     @classmethod
     def from_dict(cls, d: dict) -> ChannelNormalizer:
         return cls(
             mean=np.array(d["mean"], dtype=np.float32),
             std=np.array(d["std"], dtype=np.float32),
+            norm_mode=str(d.get("norm_mode", "global")),
         )
 
 
@@ -834,3 +880,77 @@ def stratified_group_train_val_split(
     k = min(n_sessions, max(2, int(round(1.0 / max(val_ratio, 1e-6)))))
     splits = stratified_group_kfold_splits(y, session_ids, n_splits=k, seed=seed)
     return splits[0]
+
+
+def sample_k_shot_recordings(
+    y: np.ndarray,
+    session_ids: np.ndarray,
+    k: int,
+    seed: int = 42,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Recording-level few-shot sampler (Memo Sec. 4.4 & 5.4):
+      - A 'shot' is a complete labeled recording (take), never an isolated window.
+      - Draws `k` takes per class for training and places all remaining takes of that class
+        into the held-out evaluation split (`zero` session overlap guaranteed).
+    """
+    if k < 1:
+        raise ValueError(f"k shots must be >= 1, got {k}.")
+
+    rng = np.random.default_rng(seed)
+    num_classes = int(y.max()) + 1
+    unique_sessions = np.unique(session_ids)
+
+    class_to_sids: dict[int, list[int]] = {c: [] for c in range(num_classes)}
+    for sid in unique_sessions:
+        s_mask = session_ids == sid
+        maj_cls = int(np.argmax(np.bincount(y[s_mask], minlength=num_classes)))
+        class_to_sids[maj_cls].append(int(sid))
+
+    train_sids: set[int] = set()
+    test_sids: set[int] = set()
+    for c in range(num_classes):
+        sids = class_to_sids[c]
+        if len(sids) <= k:
+            raise ValueError(
+                f"Class index {c} has only {len(sids)} recording(s), cannot sample k={k} train takes "
+                f"and >=1 held-out test take. Lower --shots to <= {max(len(sids) - 1, 0)} or add takes."
+            )
+        perm = rng.permutation(sids).tolist()
+        train_sids.update(perm[:k])
+        test_sids.update(perm[k:])
+
+    assert train_sids.isdisjoint(test_sids)
+    tr_idx = np.nonzero(np.isin(session_ids, list(train_sids)))[0].astype(np.int64)
+    te_idx = np.nonzero(np.isin(session_ids, list(test_sids)))[0].astype(np.int64)
+    rng.shuffle(tr_idx)
+    return tr_idx, te_idx
+
+
+def sample_n_shot_windows(
+    y: np.ndarray,
+    pool_indices: np.ndarray,
+    n_shots: int,
+    seed: int = 42,
+) -> np.ndarray:
+    """
+    Algorithm 1 line 29 (`SampleNPerClass(D2_train, n)`):
+    Subsamples up to `n_shots` windows per class strictly from `pool_indices` (`D2_train`),
+    while evaluation remains on a strictly disjoint set of takes/blocks (`D2_test`).
+    """
+    if n_shots <= 0:
+        return pool_indices.copy()
+
+    rng = np.random.default_rng(seed)
+    chosen: list[int] = []
+    for c in sorted(set(y[pool_indices].tolist())):
+        c_pool = pool_indices[y[pool_indices] == c]
+        if len(c_pool) <= n_shots:
+            chosen.extend(c_pool.tolist())
+        else:
+            picked = rng.choice(c_pool, size=n_shots, replace=False)
+            chosen.extend(picked.tolist())
+    out = np.array(chosen, dtype=np.int64)
+    rng.shuffle(out)
+    return out
+

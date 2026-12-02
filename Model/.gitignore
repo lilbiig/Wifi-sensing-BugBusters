@@ -3,3 +3,4 @@ __pycache__/
 data/
 SHD-HAR-Dataset-main/
 20261201_1318/
+checkpoints/shd_cache_*/
