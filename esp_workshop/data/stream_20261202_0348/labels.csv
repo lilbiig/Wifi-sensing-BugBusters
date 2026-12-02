@@ -1,0 +1,2 @@
+file,label,person,rep,start,duration_s,foreign_packets,TX1>RX1_pkt_s,TX1>RX1_rssi,TX1>RX2_pkt_s,TX1>RX2_rssi
+live/live_stream_01.csv,live,-,0,2026-12-02T03:48:09,275.99,4,51.5,-67.2,51.3,-71.5
