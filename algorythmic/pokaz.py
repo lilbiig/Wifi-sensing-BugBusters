@@ -13,6 +13,7 @@ Wynik (oś czasu względem początku nagrania) trafia do pamięci panelu i do pa
     .venv/bin/python panel.py --pokaz ../esp_workshop/data/lezaki5 --wideo film.mp4   # panel z pokazem
 """
 import argparse
+import collections
 import glob
 import hashlib
 import json
@@ -29,7 +30,10 @@ import rt_engine as E  # noqa: E402
 from rt_sources import ReplaySource  # noqa: E402
 
 CACHE = os.path.join(ROOT, "state", "pokaz")
-VERSION = 4
+VERSION = 5
+ZSTEP = 0.12        # krok klatek mapy stref [s]: bufor kroczący, każda klatka bierze ostatnie HEAT_WIN s
+HEAT_WIN = 2.0      # okno heatmapy i pozycji [s]; model stref liczy na oknie z treningu (2 s)
+HEAT_MED = 3        # mediana wyników łączy z tylu ostatnich klatek (0,36 s; usuwa pojedyncze szpilki)
 VIDEO_EXT = (".mp4", ".webm", ".mov", ".m4v", ".ogv", ".mkv")
 
 
@@ -172,7 +176,7 @@ def empty_room_files(files, sess, pusta=None):
 
 
 def _key(files, calib_s):
-    h = hashlib.sha1(f"v{VERSION}|{calib_s}".encode())
+    h = hashlib.sha1(f"v{VERSION}|{calib_s}|{ZSTEP}|{HEAT_WIN}|{HEAT_MED}".encode())
     for f in files:
         st = os.stat(f)
         h.update(f"{os.path.abspath(f)}|{st.st_size}|{st.st_mtime_ns}".encode())
@@ -229,24 +233,86 @@ def _zones_pass(pkts, t0, files, sess, calib_s, log, prefix=(), prefix_desc=None
         if "layout" in meta:
             lay = prepare_layout(meta["layout"])
     lay = lay or load_layout(os.path.join(zones.ESP, "layout.json"))
-    L = zones._live(lay, model_path)
+    L = zones._live(lay, model_path)          # model stref: okno z treningu (2 s)
+    H = zones._live(lay, model_path)          # heatmapa i pozycja: krótsze okno = szybsza reakcja
+    H.model, H.window = None, HEAT_WIN        # te same łącza i maski podnośnych, bez klasyfikatora
     rows = _rows(pkts)
     base_src = None
     if prefix:
         try:
             pr = _rows(prefix)
             L.base = zones.baseline_from_rows(pr, L, pr[-1][0] + 1)
+            H.base = zones.baseline_from_rows(pr, H, pr[-1][0] + 1)
             base_src = f"pusta sala: {prefix_desc}"
         except BaseException as e:            # noqa: BLE001 – brak łączy modelu w nagraniu pustej sali
             log(f"! podstawa z {prefix_desc} nieudana ({e}) – biorę początek nagrania")
     if base_src is None:
         cs = calib_s or 10.0
         L.base = zones.baseline_from_rows(rows, L, rows[0][0] + cs)
+        H.base = zones.baseline_from_rows(rows, H, rows[0][0] + cs)
         base_src = f"pierwsze {cs:.0f} s nagrania (pusta sala)"
-    frames = zones._frames(L, rows, t0)
+    frames = _zone_frames(L, H, rows, t0)
     vmax = max(L.th_presence * 2, float(np.percentile([max(max(r) for r in f["img"]) for f in frames], 90))) if frames else 5
-    return {"step": zones.STEP, "grid": zones.GRID, "vmax": round(vmax, 2), "prog": L.th_presence,
-            "podstawa": base_src, **zones._layout_json(lay), "frames": frames}
+    return {"step": ZSTEP, "okno_mapy": HEAT_WIN, "okno_modelu": L.window, "grid": zones.GRID, "vmax": round(vmax, 2),
+            "prog": L.th_presence, "podstawa": base_src, **zones._layout_json(lay), "frames": frames}
+
+
+def _zone_frames(L, H, rows, t0):
+    """Klatki co ZSTEP s: heatmapa/pozycja/łącza z H (okno HEAT_WIN), strefa z modelu L (okno z treningu).
+    Ta sama matematyka co live_map.Live.step, tylko gęściej i z krótszym oknem dla obrazu."""
+    import zones
+    out, i = [], 0
+    if not rows:
+        return out
+    now = [rows[0][0]]
+    L.clock = H.clock = lambda: now[0]
+    L.proba_hist = collections.deque(maxlen=max(1, round(0.5 / ZSTEP)))   # wygładzanie modelu: 0,5 s
+    hist = collections.deque(maxlen=HEAT_MED)
+    H.t_first = rows[0][0]
+    while now[0] < rows[-1][0]:
+        now[0] += ZSTEP
+        j = i
+        while j < len(rows) and rows[j][0] <= now[0]:
+            j += 1
+        L.ingest(rows[i:j])
+        H.ingest(rows[i:j])
+        i = j
+        L.step()
+        img, pos, scores = _heat_step(H, hist)
+        z = L.state.get("zone")
+        status = L.state.get("status")
+        if status == "Pusto" and pos:
+            status = "Obecność wykryta"
+        out.append({"t": round(now[0] - t0, 2), "img": [[round(v, 1) for v in r] for r in zones._downsample(img)],
+                    "status": status, "pos": [round(v, 2) for v in pos] if pos else None,
+                    "zone": z["id"] if z else None, "p": round(z["p"], 3) if z else None, "all": z["all"] if z else None,
+                    "links": {k: round(v, 2) for k, v in scores.items()}})
+    return out
+
+
+def _heat_step(H, hist):
+    """Heatmapa jak live_map.Live.step, ale wynik każdego łącza to mediana z HEAT_MED ostatnich klatek:
+    pojedyncza błędna klatka (szpilka zakłóceń) nie zapala mapy, a prawdziwy ruch przechodzi z opóźnieniem 1 klatki."""
+    from csi_features import link_metrics, link_score, rti_image
+    wins, _ = H.current_windows()
+    if H.clock() < H.t_first + H.window:      # okno jeszcze niepełne (początek nagrania): interpolacja udaje ruch
+        wins = {}
+    raw = {}
+    for l, w in wins.items():
+        _, sh, mo = link_metrics(w, H.base[l]["mean"])
+        raw[l] = link_score(sh, mo, H.base[l]["cal"])
+    hist.append(raw)
+    scores = {}
+    for l in H.links:
+        if l in raw:                          # brak łącza w klatce = brak dowodu ruchu (0)
+            scores[l] = float(np.median([h.get(l, 0.0) for h in hist]))
+    img = rti_image(scores, H.geoms, H.X, H.Y, H.fresnel)
+    pos = None
+    if scores and max(scores.values()) >= H.th_presence:
+        m = img >= img.max() * 0.8
+        w = img * m
+        pos = (float((H.X * w).sum() / w.sum()), float((H.Y * w).sum() / w.sum()))
+    return img, pos, scores
 
 
 def build(csi_path, calib_s=None, log=print, use_cache=True, pusta=None):

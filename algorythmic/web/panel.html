@@ -175,7 +175,7 @@ button.rec{background:var(--alarm);border-color:var(--alarm);color:#fff}
       <div class="mview" id="mview"><div class="ph">kamera wyłączona – użyj „Włącz kamerę”</div><video class="live" muted playsinline></video><div class="smoke"></div><div class="recov" id="recov" hidden></div></div>
       <div class="mfoot" id="mfoot"></div>
       <div class="mtools" id="mtools" hidden>
-        <button id="zopen">Mapa stref (esp_workshop) – pokaz z nagrania</button>
+        <button id="zopen">Mapa stref ▶</button>
       </div>
     </div>
     <div id="mzone" hidden>
@@ -221,7 +221,7 @@ const lvl=b=>!b?"ok":b.status==="ALARM"?"alarm":b.status==="OSTRZEŻENIE"?"warn"
 let stream=null,state=null,lastAlarms=new Set(),audio=null,modalKey=null,P=null,Pat=0;
 
 $("tiles").innerHTML=ORDER.map((k,i)=>`<div class="tile" id="t-${k}" data-open="${k}">
-  ${k==="mapa_stref"?'<button class="hoverbtn" data-zone="1">Mapa stref ▶ kamera + heatmapa</button>':''}
+  ${k==="mapa_stref"?'<button class="hoverbtn" data-zone="1">Mapa stref ▶</button>':''}
   <div class="ph">kamera wyłączona</div><video class="live" muted playsinline></video><div class="smoke"></div>
   <div class="top"><div><h2>${SIGN}<span class="cam">K${i+1}</span><span class="name"></span></h2><p></p></div><span class="badge">OK</span></div>
   <div class="bottom"><span class="detail"></span>${k==="wejscie_karta"?'<button class="small" data-act="card">Odbij kartę</button>':''}<button class="small ackbtn" data-blok="${k}" hidden>Potwierdź</button></div>
@@ -233,7 +233,7 @@ $("rooms").innerHTML=RECTS.map(([k,x,y,w,h])=>{const i=ORDER.indexOf(k)+1;
 
 const post=p=>fetch(p,{method:"POST"}).catch(()=>{});
 function openModal(k){modalKey=k;showLive();$("modal").classList.add("open");attach();render(state)}
-function closeModal(){modalKey=null;$("modal").classList.remove("open")}
+function closeModal(){modalKey=null;$("modal").classList.remove("open");attach()}
 document.addEventListener("click",e=>{
   const b=e.target.closest("button");
   if(b&&b.dataset.zone){openModal("mapa_stref");openZone();return}
@@ -248,26 +248,43 @@ $("ack").onclick=()=>post("/api/potwierdz?blok=wszystkie");
 $("smoke").onclick=()=>post("/api/dym?stan="+(state&&state.wejscia.dym?0:1));
 $("nocard").onclick=()=>post("/api/bez_karty?stan="+(state&&state.wejscia.bez_karty?0:1));
 $("zone").onclick=()=>{const z=state?state.wejscia.strefa:"auto";post("/api/strefa?stan="+(z==="auto"?1:z===true?0:"auto"))};
+// Film pokazu mapy (K7) to JEDEN element <video id="zvid">, przenoszony tam, gdzie go widać: kafelek K7, podgląd K7
+// w okienku albo okno mapy stref. Nie ma ponownego ładowania ani przewijania przy przełączaniu – film po prostu gra dalej.
+const MV=$("zvid"),MV_HOME=MV.parentElement;
+function mapSlot(){
+  const k=P&&P.mapa;if(!(k&&k.aktywny&&k.wideo))return null;
+  if(modalKey==="mapa_stref"&&$("modal").classList.contains("open"))return $("mzone").hidden?$("mview"):MV_HOME;
+  return $("t-mapa_stref");
+}
 function celOf(v){
-  // K7 mapa stref (kafelek, okno mapy i podgląd K7 w okienku) -> pokaz mapy, gdy ma wideo;
-  // reszta -> pokaz sali, gdy ma wideo; inaczej kamera
-  const mp=v.id==="zvid"||!!v.closest("#t-mapa_stref")||(!!v.closest("#mview")&&modalKey==="mapa_stref");
-  if(mp&&P&&P.mapa&&P.mapa.aktywny&&P.mapa.wideo)return "mapa";
-  if(P&&P.sala&&P.sala.aktywny&&P.sala.wideo)return "sala";
-  return null;
+  if(v===MV)return P&&P.mapa&&P.mapa.aktywny&&P.mapa.wideo?"mapa":null;
+  return P&&P.sala&&P.sala.aktywny&&P.sala.wideo?"sala":null;   // pozostałe kamery: pokaz sali albo kamera
+}
+function setSrc(v,c){
+  const url=c?`/pokaz/${c}/wideo?n=${P[c].nr}`:"";
+  if(c){if(v.srcObject)v.srcObject=null;
+    if(v.dataset.src!==url){v.dataset.src=url;v.dataset.cel=c;v.style.visibility="hidden";v.src=url;
+      if(!v.dataset.sync){v.dataset.sync=1;for(const e of ["loadedmetadata","seeked","canplay"])v.addEventListener(e,()=>syncVideo(v))}}}
+  else if(v.dataset.src){delete v.dataset.src;delete v.dataset.cel;v.removeAttribute("src");v.load();v.style.visibility=""}
 }
 function attach(){
-  document.querySelectorAll("video.live,video.pokaz").forEach(v=>{
-    const c=celOf(v),url=c?`/pokaz/${c}/wideo?n=${P[c].nr}`:"";
-    if(c){if(v.srcObject)v.srcObject=null;
-      if(v.dataset.src!==url){v.dataset.src=url;v.dataset.cel=c;v.style.visibility="hidden";v.src=url;
-        if(!v.dataset.sync){v.dataset.sync=1;for(const e of ["loadedmetadata","seeked","canplay"])v.addEventListener(e,()=>syncVideo(v))}}}
-    else{if(v.dataset.src){delete v.dataset.src;delete v.dataset.cel;v.removeAttribute("src");v.load()}
-      v.style.visibility="";
-      if(v.classList.contains("live")&&v.srcObject!==stream){v.srcObject=stream;if(stream)v.play().catch(()=>{})}}
+  const slot=mapSlot(),dest=slot||MV_HOME;
+  if(MV.parentElement!==dest){                    // przeniesienie bez zatrzymania (ten sam element, ten sam dekoder)
+    const own=dest.querySelector(":scope > video.live"),ph=dest.querySelector(":scope > .ph");
+    dest.insertBefore(MV,own||(ph?ph.nextSibling:dest.firstChild));
+    if(MV.dataset.src&&!P.mapa.pauza)MV.play().catch(()=>{});
+  }
+  setSrc(MV,celOf(MV));
+  document.querySelectorAll("video.live").forEach(v=>{
+    const hid=!!slot&&v.parentElement===slot;          // w tym miejscu gra film K7 – własne wideo miejsca chowamy
+    v.style.display=hid?"none":"";
+    const c=hid?null:celOf(v);
+    setSrc(v,c);
+    if(!c){const cam=hid?null:stream;if(v.srcObject!==cam){v.srcObject=cam;if(cam)v.play().catch(()=>{})}}
     const ph=v.parentElement.querySelector(".ph");
-    if(ph)ph.hidden=!!(c||(stream&&v.classList.contains("live")));
+    if(ph)ph.hidden=!!(hid||c||(stream&&!hid));
   });
+  $("zph").hidden=!!MV.dataset.src&&MV.parentElement===MV_HOME;
   syncAll();
   const k=P&&P.mapa||{};
   $("zph").textContent=k.aktywny?"pokaz mapy stref bez wideo":"brak pokazu mapy stref";
@@ -333,7 +350,7 @@ function render(s){
     el.querySelector(".name").textContent=b.pomieszczenie;
     el.querySelector("p").textContent=b.tytul;
     el.querySelector(".badge").textContent=badgeText(b,k);
-    el.querySelector(".detail").textContent=k==="mapa_stref"&&K.aktywny?`mapa stref z nagrania – kliknij · ${K.etykieta||K.nazwa}`:b.detail||"";
+    el.querySelector(".detail").textContent=k==="mapa_stref"&&K.aktywny?`nagranie · ${K.etykieta||K.nazwa}`:b.detail||"";
     el.querySelector(".ackbtn").hidden=!(L==="alarm"||L==="warn");
     const r=$("r-"+k);
     r.querySelector("rect").setAttribute("fill",COL[L]+(L==="alarm"?"cc":L==="warn"?"aa":"55"));
@@ -367,7 +384,7 @@ async function zLoadDoc(){
   if(nr===Z.nr)return;Z.nr=nr;Z.doc=Z.dane=null;
   if(nr<0)return;
   const d=await (await fetch("/pokaz/mapa/dane.json",{cache:"no-store"})).json();
-  if(Z.nr===nr){Z.dane=d;Z.doc=d.strefy}
+  if(Z.nr===nr){Z.dane=d;Z.doc=d.strefy;if(Z.doc)zPrep(Z.doc)}
 }
 async function openZone(){
   $("mlive").hidden=true;$("mzone").hidden=false;$("mbox").classList.add("zone");$("mbadge").hidden=true;
@@ -453,35 +470,76 @@ const off=document.createElement("canvas");
 // próg aktywacji mapy: poniżej niego (wszystkie kafelki praktycznie czarne – osoba poza obszarem między płytkami)
 // nie podświetlamy strefy ani pozycji, bo model i tak „zgadywałby”. Względem skali kolorów i progu obecności.
 const PROG_AKT=0.25, PROG_OBEC=1.7;     // ułamek skali kolorów, wielokrotność progu obecności z live_map
-function zActive(f,d){let m=0;for(const r of f.img)for(const v of r)if(v>m)m=v;const thr=Math.max(PROG_AKT*d.vmax,PROG_OBEC*(d.prog||3));return [m>=thr,m,thr]}
+const PROG_GASZ=0.75;   // raz zapalona mapa gaśnie dopiero poniżej PROG_GASZ × próg (bez migotania na granicy progu)
+const POTW_WEJ_S=0.5;  // tyle sekund z rzędu ponad progiem, zanim mapa się zapali – pojedyncza szpilka nie zapala
+const POTW_SKOK_S=0.5; // strefa dalej niż 1 kratka od bieżącej musi się utrzymać tyle sekund z rzędu, zanim ją pokażemy
+const POTW_ZMIANA_S=0.25; // zmiana na strefę sąsiednią też musi się utrzymać (bez jednoklatkowych mignięć)
+const TRZYMAJ_S=1.5;   // przez tyle sekund pamiętamy ostatnią strefę (po chwilowym spadku pewności modelu)
+const WSPARCIE=0.5;    // strefa może się podświetlić tylko, gdy jej średnia jasność na heatmapie ≥ WSPARCIE × najjaśniejszy punkt
+const P_MIN=0.15;      // minimalne prawdopodobieństwo modelu dla strefy wspartej przez heatmapę
+const zThr=d=>Math.max(PROG_AKT*d.vmax,PROG_OBEC*(d.prog||3));
+const zCell=id=>{const m=/^([abc])([12])$/i.exec(id||"");return m?["abc".indexOf(m[1].toLowerCase()),+m[2]]:null};
+function zHeat(d,f,z){const [gx,gy]=d.grid;let s=0,n=0;
+  for(let j=0;j<gy;j++){const y=(j+.5)*d.room.h/gy;if(y<z.y0||y>z.y1)continue;
+    for(let i=0;i<gx;i++){const x=(i+.5)*d.room.w/gx;if(x>=z.x0&&x<=z.x1){s+=f.img[j][i];n++}}}
+  return n?s/n:0}
+// Kandydat w klatce: najbardziej prawdopodobna strefa modelu spośród tych, w których heatmapa faktycznie świeci.
+// Model przy słabnącym sygnale lubi wskazywać strefę po drugiej stronie (np. A2, gdy świeci łącze RX1) – takiej nie bierzemy.
+function zPick(d,f){let best=null,bp=P_MIN;
+  for(const z of d.zones){const id=z.id.toLowerCase(),p=(f.all||{})[id]||0;
+    if(p>=bp&&zHeat(d,f,z)>=WSPARCIE*f.amax){best=id;bp=p}}
+  return best}
+// Filtr czasowy liczony raz dla całego nagrania (te same wyniki przy przewijaniu i w każdej pętli):
+// f.akt – mapa zapalona (histereza + potwierdzenie wejścia), f.zs – strefa pokazywana po filtrach.
+function zPrep(d){
+  const thr=zThr(d),st=d.step||0.25,fr=s=>Math.max(1,Math.round(s/st));
+  const POTW_WEJ=fr(POTW_WEJ_S),POTW_SKOK=fr(POTW_SKOK_S),POTW_ZMIANA=fr(POTW_ZMIANA_S);
+  let akt=false,nad=0,cur=null,curT=-1e9,cand=null,n=0;
+  for(const f of d.frames){
+    let m=0;for(const r of f.img)for(const v of r)if(v>m)m=v;f.amax=m;
+    nad=m>=thr?nad+1:0;
+    akt=akt?m>=PROG_GASZ*thr:nad>=POTW_WEJ;f.akt=akt;
+    if(!akt){f.zs=null;cand=null;n=0;continue}
+    const ref=cur&&f.t-curT<=TRZYMAJ_S?cur:null,c=zPick(d,f);
+    if(c&&c===ref){cur=c;curT=f.t;cand=null;n=0;f.zs=c;continue}
+    if(!c){f.zs=ref;continue}
+    const a=zCell(c),b=zCell(ref),need=!b?1:Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1])>1?POTW_SKOK:POTW_ZMIANA;
+    n=c===cand?n+1:1;cand=c;
+    if(n>=need){cur=c;curT=f.t;cand=null;n=0;f.zs=c}else f.zs=ref;
+  }
+}
+function zActive(f,d){return [!!f.akt,f.amax||0,zThr(d)]}
 function zDraw(f){
   const d=Z.doc,cv=$("zcan"),dpr=window.devicePixelRatio||1,W=cv.clientWidth,H=W*d.room.h/d.room.w;
   if(!f||!W)return;
   cv.style.height=H+"px";cv.width=W*dpr;cv.height=H*dpr;const g=cv.getContext("2d");g.setTransform(dpr,0,0,dpr,0,0);
   const sx=W/d.room.w,sy=H/d.room.h,X=x=>x*sx,Y=y=>H-y*sy;
   const [gx,gy]=d.grid;off.width=gx;off.height=gy;const oc=off.getContext("2d"),im=oc.createImageData(gx,gy);
-  for(let j=0;j<gy;j++)for(let i=0;i<gx;i++){const v=f.img[j][i]/d.vmax,[r,gg,b]=cmap(v),k=((gy-1-j)*gx+i)*4;im.data[k]=r;im.data[k+1]=gg;im.data[k+2]=b;im.data[k+3]=Math.round(255*Math.min(1,.15+v*1.4))}
+  const [act,amax,athr]=zActive(f,d),k0=!act&&amax>athr*.8?athr*.8/amax:1;   // niepotwierdzona szpilka: przygaszona
+  for(let j=0;j<gy;j++)for(let i=0;i<gx;i++){const v=k0*f.img[j][i]/d.vmax,[r,gg,b]=cmap(v),k=((gy-1-j)*gx+i)*4;im.data[k]=r;im.data[k+1]=gg;im.data[k+2]=b;im.data[k+3]=Math.round(255*Math.min(1,.15+v*1.4))}
   oc.putImageData(im,0,0);g.imageSmoothingEnabled=true;g.drawImage(off,0,0,W,H);
   g.lineWidth=1;g.strokeStyle="rgba(255,255,255,.28)";g.fillStyle="rgba(255,255,255,.7)";g.font="600 13px system-ui";
-  const zid=(f.zone||"").toUpperCase();
+  const zid=(f.zs||"").toUpperCase(),zp=f.zs&&f.all?(f.all[f.zs]??f.p):f.p;
   for(const z of d.zones){g.strokeRect(X(z.x0),Y(z.y1),(z.x1-z.x0)*sx,(z.y1-z.y0)*sy);g.fillText(z.id,X(z.x0)+6,Y(z.y1)+17)}
-  const hz=d.zones.find(z=>z.id.toUpperCase()===zid),[act,amax,athr]=zActive(f,d);
-  if(act&&hz&&f.p>=.35){g.lineWidth=4;g.strokeStyle=`rgba(124,255,107,${Math.min(1,.35+f.p)})`;g.strokeRect(X(hz.x0)+2,Y(hz.y1)+2,(hz.x1-hz.x0)*sx-4,(hz.y1-hz.y0)*sy-4)}
+  const hz=d.zones.find(z=>z.id.toUpperCase()===zid);
+  if(act&&hz){g.lineWidth=4;g.strokeStyle=`rgba(124,255,107,${Math.min(1,.35+zp)})`;g.strokeRect(X(hz.x0)+2,Y(hz.y1)+2,(hz.x1-hz.x0)*sx-4,(hz.y1-hz.y0)*sy-4)}
   if(act&&f.pos){g.lineWidth=3;g.strokeStyle="#4ee6ff";g.beginPath();g.arc(X(f.pos[0]),Y(f.pos[1]),14,0,7);g.stroke()}
   for(const n of d.nodes){const x=X(n.x),y=Y(n.y);g.fillStyle=n.role==="sta"?"#ffb020":"#4aa8ff";g.beginPath();
     if(n.role==="sta"){g.moveTo(x,y-9);g.lineTo(x+9,y+7);g.lineTo(x-9,y+7)}else g.rect(x-7,y-7,14,14);g.fill();
     g.fillStyle="#fff";g.font="700 12px system-ui";g.textAlign=x>W/2?"right":"left";g.fillText(n.id,x+(x>W/2?-12:12),y+(y<20?16:-8));g.textAlign="left"}
   const st=$("zstat");
-  if(!act){st.textContent=`Mapa stref: brak aktywności w obszarze (poniżej progu: ${amax.toFixed(1)} < ${athr.toFixed(1)})`;
+  if(!act){st.textContent=amax>=athr?`Mapa stref: potwierdzam aktywność (${amax.toFixed(1)} ≥ ${athr.toFixed(1)})…`:
+      `Mapa stref: brak aktywności w obszarze (poniżej progu: ${amax.toFixed(1)} < ${athr.toFixed(1)})`;
     st.style.color="var(--mute)";$("zbars").innerHTML="";return}
-  st.textContent="Mapa stref: "+(f.status||"");
+  const stat=/^Obecność — strefa/.test(f.status||"")?(zid?`Obecność — strefa ${zid}`:"Obecność wykryta"):(f.status||"");  // zgodnie z ramką po filtrach
+  st.textContent="Mapa stref: "+stat;
   st.style.color=(f.status||"").startsWith("ALARM")?"var(--alarm)":f.status==="Pusto"?"var(--ok)":"var(--warn)";
   $("zbars").innerHTML=Object.entries(f.all||{}).sort((a,b)=>b[1]-a[1]).slice(0,4).map(([k,p])=>`<div class="zbar"><span>${esc(k.toUpperCase())}</span><div class="track"><i style="width:${100*p}%"></i></div><span class="mute">${Math.round(100*p)}%</span></div>`).join("");
 }
 requestAnimationFrame(zTick);
 $("zopen").onclick=()=>openZone();
 $("showbtn").onclick=()=>{openModal("mapa_stref");openZone()};
-$("t-mapa_stref").addEventListener("click",e=>{if(P&&P.mapa&&P.mapa.aktywny&&!e.target.closest("button")){e.stopPropagation();openModal("mapa_stref");openZone()}},true);
+// kliknięcie w kafelek K7 otwiera podgląd (jak inne kamery); heatmapa: przycisk „Mapa stref” na kafelku lub w podglądzie
 $("zback").onclick=()=>{showLive();attach();render(state)};
 async function poll(){
   try{const r=await fetch("/api/stan",{cache:"no-store"});render(await r.json());$("conn").textContent="połączono";$("conn").className="pill live"}

@@ -107,6 +107,16 @@ Te same opcje przyjmuje `realtime.py live|replay --panel`.
 * Przeliczenie trwa kilka–kilkadziesiąt sekund i trafia do `state/pokaz/`, więc kolejne starty są natychmiastowe. Model
   stref `state/strefy_model.joblib` powstaje sam przy pierwszym użyciu (wymaga scikit-learn z `requirements.txt`).
 * `.venv/bin/python pokaz.py <csv|folder>` przelicza nagranie i wypisuje podsumowanie flag (test).
+* Mapa stref jest liczona co 0,12 s (`ZSTEP` w `pokaz.py`). Heatmapa i pozycja korzystają z kroczącego okna ostatnich 2 s (`HEAT_WIN`),
+  a wynik łącza to mediana z 3 ostatnich klatek (`HEAT_MED`), więc pojedyncza szpilka nie zapala mapy. Model stref
+  liczy na oknie z treningu (2 s). Po zmianie tych stałych uruchom `pokaz.py <nagranie> --bez-cache`.
+* Filtry wyświetlania są w `web/panel.html` (wystarczy odświeżyć stronę):
+  * `PROG_AKT` i `PROG_OBEC` to próg aktywacji;
+  * `POTW_WEJ_S` to czas (s) z rzędu ponad progiem, zanim mapa się zapali;
+  * `PROG_GASZ` to histereza gaszenia;
+  * `POTW_SKOK_S` mówi, ile sekund z rzędu musi się utrzymać strefa odległa o więcej niż 1 kratkę, zanim zastąpi bieżącą.
+  * `POTW_ZMIANA_S` to samo dla strefy sąsiedniej (bez jednoklatkowych mignięć);
+  * `WSPARCIE` i `P_MIN`: strefa świeci tylko tam, gdzie świeci heatmapa (średnia jasność strefy ≥ `WSPARCIE` × maksimum), wybierana jest najbardziej prawdopodobna taka strefa.
 
 Te same akcje są dostępne przez API (np. dla prawdziwego czytnika kart):
 `curl -X POST http://127.0.0.1:8000/api/karta`, `…/api/dym?stan=1`, `…/api/strefa?stan=1|0|auto`,
