@@ -139,8 +139,8 @@ button.rec{background:var(--alarm);border-color:var(--alarm);color:#fff}
 </header>
 <div class="calband" id="calband" hidden>
   <p id="caltxt"></p>
-  <button class="go" id="calgo" onclick="post('/api/kalibracja?akcja=dalej')">Jestem w sali – kontynuuj kalibrację</button>
-  <button id="calskip" onclick="if(confirm('Pominąć kalibrację z osobą? Zostaną progi domyślne.'))post('/api/kalibracja?akcja=pomin')">Pomiń</button>
+  <button class="go" id="calgo">Jestem w sali – kontynuuj kalibrację</button>
+  <button id="calskip">Pomiń</button>
 </div>
 <main>
   <section class="tiles" id="tiles"></section>
@@ -259,6 +259,8 @@ document.addEventListener("click",e=>{
 });
 document.addEventListener("keydown",e=>{if(e.key==="Escape")closeModal()});
 $("card").onclick=()=>post("/api/karta");
+$("calgo").onclick=()=>post("/api/kalibracja?akcja=dalej");
+$("calskip").onclick=()=>{if(confirm("Pominąć kalibrację z osobą? Zostaną progi domyślne."))post("/api/kalibracja?akcja=pomin")};
 $("ack").onclick=()=>post("/api/potwierdz?blok=wszystkie");
 $("smoke").onclick=()=>post("/api/dym?stan="+(state&&state.wejscia.dym?0:1));
 $("nocard").onclick=()=>post("/api/bez_karty?stan="+(state&&state.wejscia.bez_karty?0:1));
