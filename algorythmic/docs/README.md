@@ -28,6 +28,7 @@ jest klasyfikator stref z `esp_workshop` (las losowy), z którego korzystamy bez
 | [moduly/rt_sources.md](moduly/rt_sources.md) | źródła pakietów: strumień UDP i pliki CSV (`rt_sources.py`) |
 | [moduly/realtime.md](moduly/realtime.md) | CLI: na żywo, odtwarzanie, raport (`realtime.py`) |
 | [moduly/scan.md](moduly/scan.md) | skanowanie na żywo z podglądem w terminalu (`scan.py`) |
+| [moduly/recorder.md](moduly/recorder.md) | nagrywanie danych z odbiorników z flagami do CSV (`recorder.py`, `--nagraj`) |
 | [moduly/panel.md](moduly/panel.md) | panel alarmowy: serwer, scenariusze, API, strona (`panel.py`, `web/panel.html`) |
 | [moduly/pokaz.md](moduly/pokaz.md) | pokazy z nagrań: flagi i mapa stref na jednej osi czasu (`pokaz.py`) |
 | [moduly/zones.md](moduly/zones.md) | mapa stref z `esp_workshop` (`zones.py`) |
@@ -106,8 +107,8 @@ flowchart LR
    - drukarki linii i raportu (`realtime.py`),
    - podglądu w terminalu (`scan.py`),
    - logiki alarmów panelu (`panel.py`), z której strona co 0,5 s pobiera stan przez `/api/stan`.
-5. **Historia** ostatnich 5 minut zapisuje się co 30 s do `state/live_state.json`. Restart w tym czasie zaczyna
-   z gotową podstawą.
+5. **Historia** ostatnich 5 minut jest tylko w pamięci. Z `--nagraj` każdy pakiet z odbiorników trafia do CSV razem
+   z bieżącą decyzją silnika ([recorder.md](moduly/recorder.md)).
 
 ## Co wykrywamy i na jakiej podstawie (skrót)
 

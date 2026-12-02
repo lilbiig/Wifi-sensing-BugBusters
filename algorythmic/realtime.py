@@ -130,9 +130,10 @@ def read_walk_key(eng):
         eng.walk_continue()
 
 
-def run(source, eng, printer, panel=None, keys=False):
-    """Główna pętla: pakiety -> silnik, co HOP_S decyzja (-> opcjonalnie panel alarmowy). Ctrl+C kończy i zapisuje historię.
-    keys: czytaj z terminala potwierdzenie kalibracji z osobą (tryb na żywo)."""
+def run(source, eng, printer, panel=None, keys=False, recorder=None):
+    """Główna pętla: pakiety -> silnik, co HOP_S decyzja (-> opcjonalnie panel alarmowy). Ctrl+C kończy.
+    keys: czytaj z terminala potwierdzenie kalibracji z osobą (tryb na żywo).
+    recorder: recorder.CsvRecorder – każdy pakiet z odbiorników zapisywany do CSV z bieżącymi flagami (tryb na żywo)."""
     stop = {"flag": False}
     sig.signal(sig.SIGINT, lambda *_: stop.update(flag=True))
     next_hop, asked = None, False
@@ -151,17 +152,22 @@ def run(source, eng, printer, panel=None, keys=False):
             while t >= next_hop:
                 out = eng.step(next_hop)
                 printer(out)
+                if recorder:
+                    recorder.decision(out)
                 if panel:
                     for block, text, level in panel.update(out, eng):
                         printer.line(out["t"], f"{R if level == 'ALARM' else Y}{B}{level} [{block}] {text}{N}")
                 next_hop += E.HOP_S
             if pkt is not None:
                 eng.ingest(pkt)
+                if recorder:
+                    recorder.packet(getattr(source, "last_fields", None))
                 if panel:
                     panel.packet(pkt)
     finally:
-        eng.save_state()
         printer.close()
+        if recorder:
+            recorder.close()
         if panel:
             panel.close()
 
@@ -192,8 +198,9 @@ def main():
     rr = sub.add_parser("report", help="raport zmian flag z pliku")
     rr.add_argument("paths", nargs="+")
     rr.add_argument("--out", help="plik wynikowy (domyślnie output/<nazwa>_raport.txt)")
-    for p, calib, state, save in ((lp, 20.0, os.path.join(ROOT, "state", "live_state.json"), os.path.join(ROOT, "state", "baseline.json")),
-                                  (rp, 0.0, None, None), (rr, 0.0, None, None)):
+    lp.add_argument("--nagraj", nargs="?", const="", default=None, metavar="PLIK.csv",
+                    help="nagrywaj dane z odbiorników z bieżącymi flagami do CSV (domyślnie output/nagranie_<data>.csv)")
+    for p, calib, save in ((lp, 20.0, os.path.join(ROOT, "state", "baseline.json")), (rp, 0.0, None), (rr, 0.0, None)):
         p.add_argument("--calib-s", type=float, default=None,
                        help=f"kalibracja: przez tyle sekund od startu sala jest pusta (domyślnie {calib:.0f}, "
                             f"a z --baseline 0; 0 = bez kalibracji)")
@@ -207,7 +214,6 @@ def main():
             p.add_argument("--walk-start", type=float, default=None, metavar="S",
                            help="nagranie: w której sekundzie od startu osoba kalibrująca zaczyna chodzić "
                                 "(domyślnie zaraz po kalibracji pustej sali)")
-        p.add_argument("--state", default=state, help="plik historii ostatnich 5 min (przetrwa restart)")
         p.add_argument("--history", type=float, default=E.HIST_S, help="długość historii [s]")
         p.add_argument("--sta-mac", help="MAC nadajnika (domyślnie wykrywany)")
         p.add_argument("--changes-only", action="store_true", help="wypisuj tylko zmiany")
@@ -226,7 +232,7 @@ def main():
     say = lambda s: print(f"{D}{s}{N}", flush=True)  # noqa: E731
     walk = (args.walk_s if args.walk_s is not None else (20.0 if args.mode == "live" else 0.0)) if calib else 0.0
     walk_auto = None if args.mode == "live" else (args.walk_start if args.walk_start is not None else 0.0)
-    eng = E.Engine(sta_mac=args.sta_mac, state_path=args.state, hist_s=args.history, log=say,
+    eng = E.Engine(sta_mac=args.sta_mac, hist_s=args.history, log=say,
                    baseline_path=args.baseline, calib_s=calib, baseline_out=args.save_baseline if calib else None,
                    walk_s=walk, walk_auto_s=walk_auto)
 
@@ -244,8 +250,14 @@ def main():
         if calib:
             print(f"{Y}{B}KALIBRACJA: sala musi być pusta przez pierwsze {calib:.0f} s (liczone od rozpoznania łączy)"
                   + (f", potem jedna osoba wchodzi, potwierdza i chodzi przez {walk:.0f} s" if walk else "") + f".{N}", flush=True)
-        run(src, eng, Printer(args.changes_only, log=args.log), panel, keys=True)
-        say(f"# historia zapisana w {args.state}")
+        rec = None
+        if args.nagraj is not None:
+            from recorder import CsvRecorder
+            rec = CsvRecorder(args.nagraj or os.path.join(ROOT, "output", f"nagranie_{E.datetime.now():%Y%m%d_%H%M%S}.csv"))
+            say(f"# nagrywanie danych z odbiorników z flagami: {os.path.relpath(rec.path, ROOT)}")
+        run(src, eng, Printer(args.changes_only, log=args.log), panel, keys=True, recorder=rec)
+        if rec:
+            say(f"# nagranie zapisane: {os.path.relpath(rec.path, ROOT)} ({rec.rows} pakietów)")
     elif args.mode == "replay":
         src = ReplaySource(args.paths, speed=args.speed)
         say(f"# odtwarzanie: {src.describe()}, tempo {'max' if args.speed == 0 else f'{args.speed}×'}")

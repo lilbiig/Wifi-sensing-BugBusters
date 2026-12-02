@@ -24,6 +24,7 @@ Najprościej uruchomić wszystko jednym poleceniem:
 .venv/bin/python scan.py --rx RX1=/dev/ttyUSB0 --rx RX2=/dev/ttyUSB1   # porty odbiorników podane ręcznie
 .venv/bin/python scan.py --baseline state/baseline.json   # bez ponownej kalibracji (ta sama sesja)
 .venv/bin/python scan.py --walk-s 0                       # bez kalibracji z osobą (progi domyślne)
+.venv/bin/python scan.py --nagraj                         # + nagranie CSV: dane z odbiorników z flagami
 ```
 
 1. `scan.py` uruchamia nadawcę `esp_workshop`. Gdy esp_workshop nie ma własnego `.venv`, ten sam
@@ -35,8 +36,11 @@ Najprościej uruchomić wszystko jednym poleceniem:
    `--walk-s` s (domyślnie 20). Z energii jej ruchu ustawiają się progi „więcej niż 1 osoba” i „wzmożony ruch”, bo
    energia jednej osoby zależy od ustawienia płytek (krótkie łącze daje kilka razy więcej niż 12 m). Dalej są flagi z czasem trwania, paski ruchu, energii i zmiany kanału, ostatnie zmiany flag,
    zdarzenia, anomalie i status nadawcy.
-3. Ctrl+C kończy. Nadawca się zamyka, a zapisują się: historia (`state/live_state.json`), kalibracja
-   (`state/baseline.json`), raport zmian flag (`output/scan_<data>_raport.txt`) i log nadawcy (`state/esp_stream.log`).
+3. Ctrl+C kończy. Nadawca się zamyka, a zapisują się: kalibracja (`state/baseline.json`), raport zmian flag
+   (`output/scan_<data>_raport.txt`), log nadawcy (`state/esp_stream.log`) i z `--nagraj` nagranie
+   `output/nagranie_<data>.csv`: każdy pakiet z odbiorników w formacie nagrań esp_workshop, a przed kolumną `type`
+   decyzja silnika z tej chwili (tryb, flagi 0/1, zdarzenia, anomalie, główne cechy). Nagranie da się odtworzyć:
+   `realtime.py report output/nagranie_<data>.csv` (opis kolumn: [docs/moduly/recorder.md](docs/moduly/recorder.md)).
 
 Gdy nadawca działa osobno (np. `./esp.sh stream` w innym terminalu albo na innym komputerze), wystarczy sam odbiór:
 `scan.py --no-sender` (podgląd) albo `realtime.py live` (zwykłe wypisywanie linii; `--udp-port`, `--udp-ports`,
@@ -167,8 +171,7 @@ Do tego dochodzi ok. 1–2 s opóźnienia samej detekcji ruchu.
   początku, potraktuje go jako tło i wykryje tylko zmiany.
 * **z pamięci**: gdy przez 5 minut sala nie była pusta, używana jest ostatnia wyznaczona podstawa.
 
-Historia zapisuje się do `state/live_state.json` co 30 s i przy wyjściu. Restart w ciągu 5 minut startuje
-z gotową podstawą. Przy trwałej zmianie kanału bez żadnego ruchu przez 3 min podstawa jest przestawiana
+Historia ostatnich 5 minut jest trzymana tylko w pamięci (nie jest zapisywana do pliku). Przy trwałej zmianie kanału bez żadnego ruchu przez 3 min podstawa jest przestawiana
 (anomalia „zmiana otoczenia”). Dlatego osoba zupełnie nieruchoma dłużej niż 3 min może zostać uznana za tło.
 
 ## Znane ograniczenia
@@ -195,6 +198,7 @@ z trafnych sekund przy włączonej i wyłączonej flagi:
 |---|---|
 | `scan.py` | uruchomienie skanowania: nadawca esp_workshop + podgląd flag w terminalu |
 | `realtime.py` | CLI: `live` (strumień UDP), `replay`, `report` |
+| `recorder.py` | nagrywanie danych z odbiorników z flagami do CSV (`--nagraj`) |
 | `panel.py` | panel alarmowy: scenariusze, alarmy, serwer HTTP i API |
 | `web/panel.html` | strona panelu (kamera w blokach, schemat, flagi, sterowanie, dziennik, mapa stref) |
 | `pokaz.py` | pokaz z nagrania: CSV/folder → flagi silnika + mapa stref na tej samej osi czasu (pętla w panelu) |

@@ -6,6 +6,7 @@
     .venv/bin/python scan.py --rx RX1=/dev/ttyUSB0 --rx RX2=/dev/ttyUSB1
     .venv/bin/python scan.py --baseline state/baseline.json   # bez ponownej kalibracji
     .venv/bin/python scan.py --walk-s 0                       # bez kalibracji z osobą (progi domyślne)
+    .venv/bin/python scan.py --nagraj                         # + nagranie CSV: dane z odbiorników z flagami (output/)
 
 Przebieg:
  1. Startuje nadawca `esp_workshop` (`./esp.sh stream`, a gdy esp_workshop nie ma własnego .venv –
@@ -14,7 +15,7 @@ Przebieg:
  2. Gdy przyjdą pierwsze pakiety UDP, ekran przełącza się na podgląd: kalibracja pustej sali (nikt nie wchodzi),
     potem kalibracja z osobą: program czeka, aż osoba kalibrująca wejdzie do sali i naciśnie Enter (albo przycisk
     w panelu), po czym ta osoba chodzi normalnie po całej sali przez --walk-s s. Potem flagi.
- 3. Ctrl+C kończy: zatrzymuje nadawcę, zapisuje historię (state/), kalibrację i raport zmian flag (output/).
+ 3. Ctrl+C kończy: zatrzymuje nadawcę, zapisuje kalibrację (state/), raport zmian flag i opcjonalnie nagranie CSV (output/).
 """
 import argparse
 import math
@@ -275,6 +276,8 @@ def main():
     ap.add_argument("--delay", type=int, default=None, help="opóźnienie startu strumienia w esp_workshop [s] (domyślnie jego 10 s)")
     ap.add_argument("--calib-s", type=float, default=None, help="kalibracja pustej sali [s] (domyślnie 20, z --baseline 0)")
     ap.add_argument("--baseline", help="wczytaj zapisaną kalibrację zamiast kalibrować")
+    ap.add_argument("--nagraj", nargs="?", const="", default=None, metavar="PLIK.csv",
+                    help="nagrywaj dane z odbiorników z bieżącymi flagami do CSV (domyślnie output/nagranie_<data>.csv)")
     ap.add_argument("--walk-s", type=float, default=20.0,
                     help="kalibracja z osobą po kalibracji pustej sali: tyle sekund chodzi jedna osoba (0 = bez niej)")
     ap.add_argument("--rx", action="append", default=[], metavar="RX1=PORT", help="port odbiornika dla esp_workshop")
@@ -294,11 +297,15 @@ def main():
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     report_path = os.path.join(ROOT, "output", f"scan_{stamp}_raport.txt")
     msgs = deque(maxlen=5)
-    eng = E.Engine(state_path=os.path.join(ROOT, "state", "live_state.json"), log=msgs.append,
+    eng = E.Engine(log=msgs.append,
                    baseline_path=args.baseline, calib_s=calib,
                    baseline_out=os.path.join(ROOT, "state", "baseline.json") if calib else None,
                    walk_s=args.walk_s if calib else 0.0)
     src = UdpSource(parse_ports(None, args.udp_port))      # nasłuch przed startem nadawcy
+    rec = None
+    if args.nagraj is not None:
+        from recorder import CsvRecorder
+        rec = CsvRecorder(args.nagraj or os.path.join(ROOT, "output", f"nagranie_{stamp}.csv"))
     printer = RT.Printer(quiet=True)
     panel = None
     from panel import shows_from_args
@@ -339,6 +346,8 @@ def main():
                     sender.passthrough = False
                     dash.enter()
                 eng.ingest(pkt)
+                if rec:
+                    rec.packet(src.last_fields)
                 if panel:
                     panel.packet(pkt)
             if got == 0:
@@ -347,6 +356,8 @@ def main():
             while t >= next_hop:
                 out = eng.step(next_hop)
                 printer(out)
+                if rec:
+                    rec.decision(out)
                 if panel:
                     for block, text, level in panel.update(out, eng):
                         printer.line(out["t"], f"{level} [{block}] {text}")
@@ -359,7 +370,8 @@ def main():
         sender.stop()
         if panel:
             panel.close()
-        eng.save_state()
+        if rec:
+            rec.close()
         if printer.lines:
             RT.write_report(report_path, printer, eng, ["strumień na żywo (esp_workshop)"])
         print("\nKoniec skanowania.")
@@ -367,7 +379,10 @@ def main():
             print(f"  {m}")
         if printer.lines:
             print(f"  raport zmian flag: {os.path.relpath(report_path, ROOT)}")
-        print("  historia: state/live_state.json" + (", kalibracja: state/baseline.json" if calib and eng.calib_done else ""))
+        if rec:
+            print(f"  nagranie CSV (dane z odbiorników + flagi): {os.path.relpath(rec.path, ROOT)} ({rec.rows} pakietów)")
+        if calib and eng.calib_done:
+            print("  kalibracja: state/baseline.json")
     return 0
 
 

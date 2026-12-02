@@ -39,7 +39,7 @@ pip jest doinstalowywany przez `get-pip.py`. Na końcu skrypt sprawdza import pa
 
 | katalog / plik | tworzony przez | zawartość |
 |---|---|---|
-| `state/live_state.json` | `Engine.save_state` (co 30 s i przy wyjściu) | historia 5 min i ostatnia podstawa |
+| `output/nagranie_<data>.csv` | `scan.py --nagraj`, `realtime.py live --nagraj` | dane z odbiorników z flagami ([recorder.md](recorder.md)) |
 | `state/baseline.json` | kalibracja w `scan.py` / `realtime.py live` | podstawa pustej sali i `progi` z kalibracji z osobą (`wiele_osob`, `wzmozony_energia`, `chod_p50`, `chod_p90`, `chod_s`) – do `--baseline` |
 | `state/esp_stream.log` | `scan.py` | wyjście nadawcy `esp_workshop` |
 | `state/strefy_model.joblib` | `zones.ensure_model` | model stref |

@@ -52,8 +52,9 @@ sequenceDiagram
    - kafle flag z czasem trwania stanu;
    - paski ruchu, energii i zmiany kanału z naniesionymi progami;
    - ostatnie zmiany flag, zdarzenia, anomalie i status nadawcy.
-4. **Koniec** (Ctrl+C albo zakończenie nadawcy): nadawca dostaje SIGINT, zapisywane są `state/live_state.json`,
-   `state/baseline.json` (gdy kalibracja się udała) i raport `output/scan_<data>_raport.txt` (`realtime.write_report`).
+4. **Koniec** (Ctrl+C albo zakończenie nadawcy): nadawca dostaje SIGINT, zapisywane są `state/baseline.json` (gdy
+   kalibracja się udała), raport `output/scan_<data>_raport.txt` (`realtime.write_report`) i z `--nagraj` nagranie CSV
+   `output/nagranie_<data>.csv` ([recorder.md](recorder.md)).
 
 ## Opcje
 
@@ -62,6 +63,7 @@ sequenceDiagram
 | `--delay N` | odliczanie esp_workshop przed strumieniem (domyślnie jego 10 s) |
 | `--calib-s N` | kalibracja pustej sali (domyślnie 20, z `--baseline` 0) |
 | `--baseline PLIK` | wczytaj kalibrację (razem z progami z kalibracji z osobą, jeśli są w pliku) |
+| `--nagraj [PLIK.csv]` | nagrywaj dane z odbiorników z bieżącymi flagami do CSV (domyślnie `output/nagranie_<data>.csv`) |
 | `--walk-s N` | kalibracja z osobą: tyle sekund chodzi jedna osoba po potwierdzeniu (domyślnie 20; 0 = bez niej) |
 | `--rx RX1=PORT` | port szeregowy odbiornika (można powtórzyć) |
 | `--no-identify` | esp_workshop nie rozpoznaje płytek po MAC (bez resetu) |

@@ -21,7 +21,6 @@ for t, pkt, _ in ReplaySource(["nagranie.csv"], speed=0):
         print(out["time"], out["mode"], {k for k, v in out["flags"].items() if v})
         next_hop += E.HOP_S
     eng.ingest(pkt)
-eng.save_state()
 ```
 
 `step` przyjmuje czas strumienia (kolumna `pc_time`). Dzięki temu odtwarzanie z prędkością `0` (bez czekania)
@@ -30,14 +29,13 @@ daje te same wyniki co odtwarzanie w czasie rzeczywistym.
 ## Klasa `Engine`
 
 ```python
-Engine(sta_mac=None, state_path=None, hist_s=300.0, log=print, baseline_path=None, calib_s=0.0, baseline_out=None,
+Engine(sta_mac=None, hist_s=300.0, log=print, baseline_path=None, calib_s=0.0, baseline_out=None,
        walk_s=0.0, walk_auto_s=None)
 ```
 
 | parametr | znaczenie |
 |---|---|
 | `sta_mac` | MAC nadajnika; domyślnie wykrywany (najczęstszy MAC na odbiorniku w roli AP) |
-| `state_path` | plik historii (JSON), wczytywany przy starcie i zapisywany co 30 s; pozwala na restart bez utraty podstawy |
 | `hist_s` | długość historii (domyślnie 5 min) |
 | `log` | funkcja na komunikaty (`# łącza: …`, `# kalibracja zakończona…`) |
 | `baseline_path` | wczytaj zapisaną kalibrację pustej sali zamiast kalibrować |
@@ -53,7 +51,6 @@ Engine(sta_mac=None, state_path=None, hist_s=300.0, log=print, baseline_path=Non
 | `ingest(p)` | przyjmuje `rt_sources.Packet`. Do czasu rozpoznania łączy zbiera pakiety i statystyki MAC, potem kieruje pakiet do bufora łącza (ostatnie 15 s). |
 | `step(now) -> dict` | decyzja dla chwili `now`, patrz [Wynik `step`](#wynik-step) |
 | `reference(now)` | bieżąca podstawa (słownik z profilami łączy, szumem, energią pustej sali, trybem) |
-| `save_state(path=None)` | zapis historii 5 min i ostatniej podstawy (zapis atomowy przez `.tmp`) |
 | `save_baseline(path, ref, source)` | zapis kalibracji (do `--baseline`), z kluczem `progi` |
 | `walk_continue()` / `walk_skip()` | osoba kalibrująca jest w sali / pomiń kalibrację z osobą (bezpieczne z innego wątku) |
 | `set_thresholds(t_multi, info)` | ustawia próg „więcej niż 1 osoba” i proporcjonalnie próg energii wzmożonego ruchu |
@@ -79,8 +76,8 @@ stateDiagram-v2
 ```
 
 1. **Rozpoznanie łączy** (`_try_lock`): łącze główne `STA→RXa` (odbiornik w roli AP), drugie `STA→RXb` i opcjonalnie
-   `TX2→RXb` (beacony AP słyszane pasywnie, gdy jest ich ≥ 30). Potem wczytywane są historia (`_adopt_history`; tylko gdy
-   układ łączy i MAC się zgadzają) i kalibracja z pliku (`_adopt_baseline`).
+   `TX2→RXb` (beacony AP słyszane pasywnie, gdy jest ich ≥ 30). Potem wczytywana jest kalibracja z pliku
+   (`_adopt_baseline`; tylko gdy układ łączy i MAC się zgadzają).
 2. **Kalibracja** (`calib_s > 0`): przez `calib_s` sekund rekordy dostają stan `empty`. Na końcu `_finish_calibration`
    wyznacza podstawę („spójna większość”) i zapisuje ją do `baseline_out`.
 3. **Kalibracja z osobą** (`walk_s > 0`): silnik stoi w trybie `kalibracja: czekam na osobę kalibrującą…` (bez flag
@@ -169,14 +166,6 @@ Zdarzenia (`event`): `weszla_jedna_osoba`, `weszlo_wiecej_niz_jedna` (z `update:
 | `VALID_IDX` | – | ważne podnośne zależnie od kanału pomocniczego |
 | `DEBOUNCE` | z `debounce.json` | potwierdzanie (zapas w kodzie, gdy pliku brak) |
 
-## Format pliku historii (`state/live_state.json`)
+## Pliki
 
-```json
-{"version": 1, "primary": "STA→RX1", "links": {"STA→RX1": "AA:BB:…", "STA→RX2": "AA:BB:…"},
- "history": [ {rekord}, … ], "last_ref": {podstawa z "t"}}
-```
-
-Historia jest przyjmowana tylko wtedy, gdy łącze główne i MAC się zgadzają, a rekordy mieszczą się w ostatnich `hist_s`
-sekundach względem pierwszego pakietu.
-
-Plik kalibracji (`state/baseline.json`) ma postać `{"primary", "links", "source", "ref": {mode, n, links: {nazwa: {prof, dev_noise, mi, rssi, rate}}, E, d_noise, t}}`.
+Historia 5 min jest tylko w pamięci (nie jest zapisywana). Plik kalibracji (`state/baseline.json`) ma postać `{"primary", "links", "source", "ref": {mode, n, links: {nazwa: {prof, dev_noise, mi, rssi, rate}}, E, d_noise, t}}`.

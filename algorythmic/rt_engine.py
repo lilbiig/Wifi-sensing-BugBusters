@@ -1,8 +1,8 @@
 """Silnik flag w czasie rzeczywistym.
 
 Co sekundę (HOP_S) z bieżących pakietów powstaje REKORD historii (profil kanału, wskaźnik ruchu,
-ramki Dopplera, zmiany skokowe kanału, RSSI) i zestaw flag. Historia obejmuje ostatnie 5 minut
-i jest zapisywana na dysk, więc kolejne uruchomienie startuje z gotową podstawą.
+ramki Dopplera, zmiany skokowe kanału, RSSI) i zestaw flag. Historia obejmuje ostatnie 5 minut i jest trzymana
+tylko w pamięci (do zapisu danych z flagami służy recorder.CsvRecorder – nagranie CSV).
 
 PODSTAWA (odniesienie, względem którego liczone są wszystkie progi) pochodzi z historii:
   * "pusty pokój" – rekordy, w których system orzekł, że nikogo nie ma (co najmniej MIN_EMPTY_S s);
@@ -173,10 +173,10 @@ def _f(x, nd=3):
 
 
 class Engine:
-    def __init__(self, sta_mac=None, state_path=None, hist_s=HIST_S, log=print, baseline_path=None,
+    def __init__(self, sta_mac=None, hist_s=HIST_S, log=print, baseline_path=None,
                  calib_s=0.0, baseline_out=None, walk_s=0.0, walk_auto_s=None):
         self.sta_mac = sta_mac.upper() if sta_mac else None
-        self.state_path, self.hist_s, self.log = state_path, hist_s, log
+        self.hist_s, self.log = hist_s, log
         self.baseline, self._baseline_raw = None, None
         self.calib_s, self.baseline_out, self.calib_end, self.calib_done = calib_s, baseline_out, None, False
         # kalibracja z osobą: faza None -> "czekam" (na potwierdzenie) -> "osoba" (chodzi walk_s s) -> "gotowe"
@@ -192,7 +192,6 @@ class Engine:
         self.links, self.locked, self.pending = {}, False, []
         self.primary = None
         self.history = deque()
-        self.loaded = None
         self.last_ref = None
         self.deb = {k: Debounce(v["on"], v["off"]) for k, v in DEBOUNCE.items() if k not in ("anomalia", "wiele_osob_statycznie")}
         self.deb_static = Debounce(DEBOUNCE["wiele_osob_statycznie"]["on"], DEBOUNCE["wiele_osob_statycznie"]["off"])
@@ -203,13 +202,6 @@ class Engine:
         self.entries, self.doors = [], []
         self.foreign = deque()
         self.prev_mode, self.prev_anoms = None, set()
-        self.last_save = None
-        if state_path and os.path.exists(state_path):
-            try:
-                with open(state_path) as fh:
-                    self.loaded = json.load(fh)
-            except (OSError, ValueError) as e:
-                log(f"! nie udało się wczytać historii {state_path}: {e}")
 
     # ------------------------------------------------------------ pakiety
     def ingest(self, p):
@@ -264,31 +256,7 @@ class Engine:
         for p in self.pending:
             self._route(p)
         self.pending = []
-        self._adopt_history()
         self._adopt_baseline()
-
-    def _adopt_history(self):
-        if not self.loaded:
-            return
-        st, self.loaded = self.loaded, None
-        names = {l.name: l.mac for l in self.links.values()}
-        if st.get("primary") != self.primary or any(names.get(k) != v for k, v in st.get("links", {}).items()
-                                                   if k in names):
-            self.log("! zapisana historia pochodzi z innego układu łączy – startuję bez historii")
-            return
-        t_now = self.links_primary().last_t or 0
-        recs = [r for r in st.get("history", []) if t_now - self.hist_s <= r["t"] <= t_now]
-        for r in recs:
-            for lk in r.get("links", {}).values():
-                lk["prof"] = np.array(lk["prof"])
-            self.history.append(r)
-        lr = st.get("last_ref")
-        if lr and t_now - self.hist_s <= lr.get("t", -1e18) <= t_now:
-            for v in lr["links"].values():
-                v["prof"] = np.array(v["prof"])
-            self.last_ref = lr
-        self.log(f"# wczytano historię: {len(recs)} s z ostatnich {self.hist_s / 60:.0f} min"
-                 + ("" if recs else " (zapis był starszy – start bez historii)"))
 
     def _finish_calibration(self, now):
         self.calib_done = True
@@ -306,24 +274,6 @@ class Engine:
 
     def links_primary(self):
         return next(l for l in self.links.values() if l.name == self.primary)
-
-    # ------------------------------------------------------------ zapis stanu
-    def save_state(self, path=None):
-        path = path or self.state_path
-        if not path or not self.locked:
-            return
-        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-        hist = []
-        for r in self.history:
-            rr = dict(r)
-            rr["links"] = {k: {**v, "prof": [round(float(x), 5) for x in v["prof"]]} for k, v in r["links"].items()}
-            hist.append(rr)
-        tmp = path + ".tmp"
-        with open(tmp, "w") as fh:
-            json.dump({"version": 1, "primary": self.primary,
-                       "links": {l.name: l.mac for l in self.links.values()}, "history": hist,
-                       "last_ref": self._ref_json()}, fh)
-        os.replace(tmp, path)
 
     def _adopt_baseline(self):
         """Podstawa 'pusty pokój' wczytana z pliku (realtime.py calibrate) – zamiast zgadywania tła na starcie."""
@@ -813,7 +763,4 @@ class Engine:
         if out.get("mode") != self.prev_mode:
             out["mode_changed"] = True
             self.prev_mode = out.get("mode")
-        if self.state_path and (self.last_save is None or out["t"] - self.last_save >= 30):
-            self.save_state()
-            self.last_save = out["t"]
         return out

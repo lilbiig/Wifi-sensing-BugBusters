@@ -153,6 +153,7 @@ class UdpSource:
         self.count = {rx: 0 for rx in self.ports}       # poprawne pakiety per odbiornik
         self.bad = 0                                      # odrzucone linie
         self.last = {}                                    # rx -> czas ostatniego pakietu (zegar lokalny)
+        self.last_fields = None                           # pola ostatniego poprawnego pakietu (do nagrywania CSV)
 
     def describe(self):
         return ", ".join(f"{rx}=udp://{self.host}:{p}" for rx, p in self.ports.items())
@@ -183,6 +184,7 @@ class UdpSource:
                             continue
                         self.count[self.socks[sk]] = self.count.get(self.socks[sk], 0) + 1
                         self.last[self.socks[sk]] = time.time()
+                        self.last_fields = f
                         yield p.t, p, "live"
         finally:
             for sk in self.socks:

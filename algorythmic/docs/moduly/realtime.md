@@ -29,7 +29,7 @@ Wspólne dla trybów:
 | `--save-baseline PLIK` | live: `state/baseline.json` | zapis wyniku kalibracji (z progami z kalibracji z osobą) |
 | `--walk-s N` | live 20, replay/report 0 | kalibracja z osobą po kalibracji pustej sali: tyle sekund chodzi jedna osoba |
 | `--walk-start S` | zaraz po kalibracji | tylko replay/report: sekunda nagrania, w której osoba zaczyna chodzić (zamiast kliknięcia) |
-| `--state PLIK` | live: `state/live_state.json` | historia 5 min, przetrwa restart |
+| `--nagraj [PLIK.csv]` | – (live: `output/nagranie_<data>.csv`) | tylko live: każdy pakiet z odbiorników z bieżącymi flagami do CSV ([recorder.md](recorder.md)) |
 | `--history S` | 300 | długość historii |
 | `--sta-mac MAC` | wykrywany | MAC nadajnika |
 | `--changes-only` | – | wypisuj tylko zmiany |
