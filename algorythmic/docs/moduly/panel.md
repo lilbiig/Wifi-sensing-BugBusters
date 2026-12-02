@@ -65,6 +65,8 @@ Zasady:
 | `POST /api/pokaz/stop\|pauza\|skok\|sync?cel=…` | koniec, pauza (`stan`), skok (`t`), synchronizacja wideo (`start`) |
 | `GET /pokaz/<cel>/dane.json` | wynik `pokaz.build` dla przeglądarki (mapa stref + flagi z nagrania) |
 | `GET /pokaz/<cel>/wideo` | plik wideo z obsługą `Range` (przewijanie) |
+| `GET /api/wideo/lista` | pliki wideo z repo do wyboru jako obraz kamery |
+| `GET /wideo?p=<ścieżka>` | jeden z tych plików (tylko z listy), z obsługą `Range` |
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/karta
@@ -98,6 +100,10 @@ Wszystkie zmiany stanu odbywają się pod `self.lock`, bo serwer HTTP jest wielo
   plakietka z godziną alarmu, mały znak ⚠, sygnał dźwiękowy przy alarmie. K2 przy dymie dostaje efekt „zadymienia”.
   Przy aktywnym pokazie mapy K7 pokazuje wideo z nagrania. Kliknięcie w kafel K7 otwiera podgląd (jak inne kamery),
   a przycisk **„Mapa stref ▶”** w prawym dolnym rogu kafla albo w podglądzie otwiera okno mapy stref.
+- **Źródło obrazu osobno dla każdego pomieszczenia** (w oknie podglądu kamery, pole „Obraz w tym pomieszczeniu”):
+  domyślna kamera (przycisk „Włącz kamerę”), konkretna kamera (wbudowana, iPhone przez Continuity Camera, USB),
+  nagranie z repo, plik wideo z dysku albo brak obrazu. Wybór jest zapamiętany w przeglądarce (`localStorage`), plik
+  z dysku trzeba wskazać ponownie po odświeżeniu. Film pokazu z nagrania (K7 / sala) ma pierwszeństwo.
 - **Schemat pomieszczeń** (SVG): każde pomieszczenie ma kolor swojej kamery (zielony / żółty / czerwony). Kliknięcie
   otwiera okno kamery. Na sali konferencyjnej jest przycisk **„Mapa stref ▶”**, a na kafel K7 pojawia się on po najechaniu.
 - **Flagi CSI i paski cech** z progami: ruch, energia, zmiana kanału; pasek kalibracji.

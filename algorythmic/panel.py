@@ -43,7 +43,19 @@ from types import SimpleNamespace
 import rt_engine as E
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-WARMUP = ("identyfikacja łączy", "kalibracja")
+_VIDEOS = {"t": 0.0, "lista": []}
+
+
+def _repo_videos():
+    """Pliki wideo z repo (ścieżki względne), odświeżane co 30 s – źródła obrazu „nagranie” dla kamer w panelu."""
+    if time.time() - _VIDEOS["t"] > 30:
+        import pokaz
+        _VIDEOS["lista"] = [p for p in pokaz.suggestions() if p.lower().endswith(pokaz.VIDEO_EXT)]
+        _VIDEOS["t"] = time.time()
+    return _VIDEOS["lista"]
+
+
+WARMUP =("identyfikacja łączy", "kalibracja")
 FLAG_NAMES = {"nikogo_nie_ma": "nikogo nie ma", "ktos_jest": "ktoś jest", "wiecej_niz_jedna_osoba": "więcej niż 1 osoba",
               "ktos_idzie": "ktoś idzie", "idzie_wiecej_niz_jedna": "idzie więcej niż 1", "wzmozony_ruch": "wzmożony ruch"}
 EVENT_NAMES = {"weszla_jedna_osoba": "weszła jedna osoba", "weszlo_wiecej_niz_jedna": "weszło więcej niż jedna osoba",
@@ -312,6 +324,13 @@ class Panel:
                 if u.path == "/api/pokaz/podpowiedzi":
                     import pokaz
                     return self._json(pokaz.suggestions())
+                if u.path == "/api/wideo/lista":           # nagrania wideo z repo do wyboru jako obraz kamery
+                    return self._json(_repo_videos())
+                if u.path == "/wideo":                     # tylko pliki z listy powyżej (bez dowolnych ścieżek)
+                    p = urllib.parse.parse_qs(u.query).get("p", [""])[-1]
+                    if p in _repo_videos():
+                        import pokaz
+                        return self._file(os.path.join(pokaz.REPO, p))
                 m = re.fullmatch(r"/pokaz/(mapa|sala)/(dane\.json|wideo)", u.path)
                 sh = panel.shows.get(m.group(1)) if m else None
                 if sh and m.group(2) == "dane.json":

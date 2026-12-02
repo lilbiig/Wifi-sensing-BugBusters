@@ -119,6 +119,8 @@ button.rec{background:var(--alarm);border-color:var(--alarm);color:#fff}
 @media(max-width:900px){.zform{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 @media(max-width:800px){.zwrap{grid-template-columns:minmax(0,1fr)}}
 .mfoot{padding:10px 16px;font-size:14px;color:#c9d1db}
+.srcbar label{color:var(--mute);font-size:13px}
+.srcbar select{flex:1 1 260px}
 .close{font-size:20px;line-height:1;width:40px;padding:0}
 @media(max-width:1200px){main{grid-template-columns:minmax(0,1fr)}aside{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}}
 @media(max-width:1500px){.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.tile.wide{grid-column:span 3;aspect-ratio:48/10}}
@@ -182,6 +184,11 @@ button.rec{background:var(--alarm);border-color:var(--alarm);color:#fff}
     <div id="mlive">
       <div class="mview" id="mview"><div class="ph">kamera wyłączona – użyj „Włącz kamerę”</div><video class="live" muted playsinline></video><div class="smoke"></div><div class="recov" id="recov" hidden></div></div>
       <div class="mfoot" id="mfoot"></div>
+      <div class="mtools srcbar" id="msrcbar">
+        <label for="msrc">Obraz w tym pomieszczeniu</label><select id="msrc"></select>
+        <button class="small" id="mfilebtn">Plik z dysku…</button><input type="file" id="mfile" accept="video/*" hidden>
+        <span class="mute" id="msrcinfo"></span>
+      </div>
       <div class="mtools" id="mtools" hidden>
         <button id="zopen">Mapa stref ▶</button>
       </div>
@@ -240,7 +247,7 @@ $("rooms").innerHTML=RECTS.map(([k,x,y,w,h])=>{const i=ORDER.indexOf(k)+1;
   ${k==="mapa_stref"?`<g class="mapbtn" data-zone="1"><rect x="${x+w/2-48}" y="${y+h-30}" width="96" height="22" rx="5"/><text x="${x+w/2}" y="${y+h-15}" text-anchor="middle">Mapa stref ▶</text></g>`:""}</g>`}).join("");
 
 const post=p=>fetch(p,{method:"POST"}).catch(()=>{});
-function openModal(k){modalKey=k;showLive();$("modal").classList.add("open");attach();render(state)}
+function openModal(k){modalKey=k;showLive();$("modal").classList.add("open");attach();render(state);fillSrc();listDevices();listRepo()}
 function closeModal(){modalKey=null;$("modal").classList.remove("open");attach()}
 document.addEventListener("click",e=>{
   const b=e.target.closest("button");
@@ -270,11 +277,78 @@ function celOf(v){
 }
 function setSrc(v,c){
   const url=c?`/pokaz/${c}/wideo?n=${P[c].nr}`:"";
-  if(c){if(v.srcObject)v.srcObject=null;
+  if(c){if(v.srcObject)v.srcObject=null;if(v.dataset.own){delete v.dataset.own;v.loop=false}
     if(v.dataset.src!==url){v.dataset.src=url;v.dataset.cel=c;v.style.visibility="hidden";v.src=url;
       if(!v.dataset.sync){v.dataset.sync=1;for(const e of ["loadedmetadata","seeked","canplay"])v.addEventListener(e,()=>syncVideo(v))}}}
   else if(v.dataset.src){delete v.dataset.src;delete v.dataset.cel;v.removeAttribute("src");v.load();v.style.visibility=""}
 }
+// ---------------------------------------------------------------- źródło obrazu osobno dla każdego pomieszczenia
+// domyślna (przycisk „Włącz kamerę”), konkretna kamera (FaceTime, iPhone przez Continuity Camera, USB…),
+// nagranie z repo, plik z dysku albo brak obrazu. Wybór zapamiętany w przeglądarce (plik z dysku trzeba wskazać po odświeżeniu).
+const SRC_KEY="kamery_zrodla";let SRC={};
+try{SRC=JSON.parse(localStorage.getItem(SRC_KEY)||"{}")||{}}catch(e){}
+const saveSrc=()=>{try{localStorage.setItem(SRC_KEY,JSON.stringify(SRC))}catch(e){}};
+const DEV={},FILES={};let devices=[],repoVids=[];
+const srcOf=k=>SRC[k]||{typ:"domyslna"};
+function blockOf(v){const t=v.closest(".tile");if(t)return t.id.slice(2);return v.closest("#mview")?modalKey:null}
+async function openDev(id){
+  if(DEV[id])return;DEV[id]="…";
+  try{DEV[id]=await navigator.mediaDevices.getUserMedia({video:{deviceId:{exact:id},width:{ideal:1280},height:{ideal:720}},audio:false});listDevices()}
+  catch(e){DEV[id]={err:e.name}}
+  attach();
+}
+function closeUnused(){
+  const used=new Set(Object.values(SRC).filter(s=>s.typ==="urzadzenie").map(s=>s.id));
+  for(const [id,d] of Object.entries(DEV))if(!used.has(id)){if(d&&d.getTracks)d.getTracks().forEach(t=>t.stop());delete DEV[id]}
+}
+function srcFor(k){
+  const s=srcOf(k);
+  if(s.typ==="brak")return {msg:"obraz wyłączony dla tego pomieszczenia"};
+  if(s.typ==="urzadzenie"){const d=DEV[s.id];
+    if(!d){openDev(s.id);return {msg:"łączę z kamerą…"}}
+    if(d==="…")return {msg:"łączę z kamerą…"};
+    if(d.err)return {msg:`kamera niedostępna (${d.err}) – wybierz inne źródło`};
+    return {stream:d}}
+  if(s.typ==="repo")return {url:"/wideo?p="+encodeURIComponent(s.p)};
+  if(s.typ==="plik")return FILES[k]?{url:FILES[k]}:{msg:`wskaż ponownie plik „${s.nazwa}” (Plik z dysku…)`};
+  return stream?{stream}:{msg:"kamera wyłączona – użyj „Włącz kamerę”"};
+}
+async function listDevices(){
+  try{devices=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="videoinput")}catch(e){devices=[]}
+  fillSrc();
+}
+async function listRepo(){try{repoVids=await (await fetch("/api/wideo/lista",{cache:"no-store"})).json()}catch(e){repoVids=[]}fillSrc()}
+function fillSrc(){
+  const k=modalKey;if(!k)return;const s=srcOf(k),o=[["domyslna","Domyślna kamera (przycisk „Włącz kamerę”)"]];
+  const named=devices.filter(d=>d.deviceId);
+  named.forEach((d,i)=>o.push(["urzadzenie:"+d.deviceId,"Kamera: "+(d.label||`kamera ${i+1}`)]));
+  if(!named.length||named.some(d=>!d.label))o.push(["zgoda","Pokaż nazwy kamer (zgoda przeglądarki)…"]);
+  if(s.typ==="urzadzenie"&&!named.some(d=>d.deviceId===s.id))o.push(["urzadzenie:"+s.id,"Kamera (teraz niepodłączona)"]);
+  repoVids.forEach(p=>o.push(["repo:"+p,"Nagranie: "+p]));
+  if(s.typ==="plik")o.push(["plik","Plik z dysku: "+s.nazwa]);
+  o.push(["brak","Brak obrazu"]);
+  const cur=s.typ==="urzadzenie"?"urzadzenie:"+s.id:s.typ==="repo"?"repo:"+s.p:s.typ;
+  $("msrc").innerHTML=o.map(([v,t])=>`<option value="${esc(v)}"${v===cur?" selected":""}>${esc(t)}</option>`).join("");
+  const K=P&&P.mapa,S=P&&P.sala;
+  $("msrcinfo").textContent=k==="mapa_stref"&&K&&K.aktywny&&K.wideo?"teraz gra film pokazu mapy stref (ma pierwszeństwo)":
+    k!=="mapa_stref"&&S&&S.aktywny&&S.wideo?"teraz gra film pokazu sali (ma pierwszeństwo)":"";
+}
+$("msrc").onchange=async e=>{
+  const v=e.target.value,k=modalKey;if(!k)return;
+  if(v==="zgoda"){try{const t=await navigator.mediaDevices.getUserMedia({video:true,audio:false});t.getTracks().forEach(x=>x.stop())}catch(err){}
+    return listDevices()}
+  if(v.startsWith("urzadzenie:"))SRC[k]={typ:"urzadzenie",id:v.slice(11)};
+  else if(v.startsWith("repo:"))SRC[k]={typ:"repo",p:v.slice(5)};
+  else if(v!=="plik")SRC[k]={typ:v};
+  saveSrc();closeUnused();attach();fillSrc();
+};
+$("mfilebtn").onclick=()=>$("mfile").click();
+$("mfile").onchange=e=>{
+  const f=e.target.files[0],k=modalKey;if(!f||!k)return;
+  if(FILES[k])URL.revokeObjectURL(FILES[k]);
+  FILES[k]=URL.createObjectURL(f);SRC[k]={typ:"plik",nazwa:f.name};saveSrc();closeUnused();attach();fillSrc();e.target.value="";
+};
+if(navigator.mediaDevices&&navigator.mediaDevices.addEventListener)navigator.mediaDevices.addEventListener("devicechange",listDevices);
 function attach(){
   const slot=mapSlot(),dest=slot||MV_HOME;
   if(MV.parentElement!==dest){                    // przeniesienie bez zatrzymania (ten sam element, ten sam dekoder)
@@ -288,9 +362,17 @@ function attach(){
     v.style.display=hid?"none":"";
     const c=hid?null:celOf(v);
     setSrc(v,c);
-    if(!c){const cam=hid?null:stream;if(v.srcObject!==cam){v.srcObject=cam;if(cam)v.play().catch(()=>{})}}
-    const ph=v.parentElement.querySelector(".ph");
-    if(ph)ph.hidden=!!(hid||c||(stream&&!hid));
+    const ph=v.parentElement.querySelector(".ph");let shown=!!c;
+    if(!c){const k=blockOf(v),r=hid||!k?{}:srcFor(k),cam=r.stream||null,own=r.url||"";
+      if(v.srcObject!==cam){v.srcObject=cam;if(cam)v.play().catch(()=>{})}
+      if((v.dataset.own||"")!==own){
+        if(own){v.dataset.own=own;v.loop=true;v.src=own;
+          const tw=[...document.querySelectorAll("video.live")].find(x=>x!==v&&x.dataset.own===own&&x.readyState>0);
+          if(tw)v.addEventListener("loadedmetadata",()=>{v.currentTime=tw.currentTime},{once:true});   // podgląd = to samo miejsce filmu co kafelek
+          v.play().catch(()=>{})}
+        else{delete v.dataset.own;v.loop=false;if(!cam){v.removeAttribute("src");v.load()}}}
+      shown=!!(cam||own);if(ph&&r.msg)ph.textContent=r.msg}
+    if(ph)ph.hidden=!!(hid||shown);
   });
   $("zph").hidden=!!MV.dataset.src&&MV.parentElement===MV_HOME;
   syncAll();
@@ -302,7 +384,7 @@ $("cam").onclick=async()=>{
     if(!audio)audio=new (window.AudioContext||window.webkitAudioContext)();
     if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
     else stream=await navigator.mediaDevices.getUserMedia({video:{width:1280,height:720},audio:false});
-    attach();$("cam").textContent=stream?"Wyłącz kamerę":"Włącz kamerę";
+    attach();listDevices();$("cam").textContent=stream?"Wyłącz kamerę":"Włącz kamerę";
   }catch(err){$("cam").textContent="Kamera niedostępna: "+err.name}
 };
 function beep(){
