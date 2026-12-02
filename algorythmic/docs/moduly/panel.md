@@ -33,7 +33,7 @@ flowchart LR
 
 | blok | kamera / pomieszczenie | poziom | warunek | wygaszanie |
 |---|---|---|---|---|
-| `wejscie_karta` | K1 Hol wejściowy | ALARM | w ciągu 15 s (`card_window`) od odbicia karty zbocze flagi „więcej niż 1 osoba” albo zdarzenie „weszło więcej niż jedna”; opcjonalnie (`/api/bez_karty`) wejście do pustej sali bez karty w ostatnich 20 s | zatrzaśnięty: 20 s (`hold_s`) albo potwierdzenie |
+| `wejscie_karta` | K1 Hol wejściowy | ALARM | w ciągu 20 s (`card_window`, opcja `--okno-karty`) od odbicia karty zbocze flagi „więcej niż 1 osoba” albo zdarzenie „weszło więcej niż jedna”; opcjonalnie (`/api/bez_karty`) wejście do pustej sali bez karty w ostatnich 20 s | zatrzaśnięty: 20 s (`hold_s`) albo potwierdzenie |
 | `zadymienie` | K2 Magazyn | ALARM | dym włączony **i** ktoś jest | 5 s po ustaniu warunku |
 | `strefa_zamknieta` | K3 Serwerownia | ALARM | strefa zamknięta (przełącznik albo `--godziny-zamkniecia 22:00-06:00`) **i** ktoś jest | 5 s po ustaniu warunku |
 | `wzmozony_ruch` | K4 Open space | OSTRZEŻENIE | flaga „wzmożony ruch” | 5 s po ustaniu warunku |
@@ -77,7 +77,7 @@ curl -s http://127.0.0.1:8000/api/stan | python3 -m json.tool | head
 ## Klasa `Panel`
 
 ```python
-Panel(port=8000, host="127.0.0.1", card_window=15.0, hold_s=20.0, closed_hours=None, open_browser=True, shows=None)
+Panel(port=8000, host="127.0.0.1", card_window=20.0, hold_s=20.0, closed_hours=None, open_browser=True, shows=None)
 ```
 
 | metoda | opis |

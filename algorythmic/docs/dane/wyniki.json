@@ -50,11 +50,11 @@
    "ktos_jest": {
     "tp": 399,
     "fn": 28,
-    "fp": 24,
-    "tn": 6,
+    "fp": 28,
+    "tn": 2,
     "czulosc": 0.9344262295081968,
-    "swoistosc": 0.2,
-    "bal_acc": 0.5672131147540984,
+    "swoistosc": 0.06666666666666667,
+    "bal_acc": 0.5005464480874318,
     "n": 457
    },
    "wiecej": {
@@ -104,7 +104,7 @@
   },
   "więcej niż 1 osoba (gdy ktoś idzie)": {
    "ponizej_progu_neg": 0.4470588235294118,
-   "powyzej_progu_pos": 0.7736842105263158,
+   "powyzej_progu_pos": 0.7684210526315789,
    "n_neg": 85,
    "n_pos": 190
   },

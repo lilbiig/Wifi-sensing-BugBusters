@@ -6,7 +6,8 @@ UDP), a przed kolumną `type` – decyzja silnika obowiązująca w chwili pakiet
     decyzja_t      czas decyzji (epoch), z której pochodzą flagi (silnik decyduje co 1 s)
     tryb           tryb podstawy / etap kalibracji (np. "kalibracja pustej sali", "kalibracja z osobą", "pusty pokój")
     nikogo_nie_ma … wzmozony_ruch   flagi 0/1 (puste w czasie rozpoznawania łączy i kalibracji)
-    zdarzenia      zdarzenia z tej decyzji (np. weszla_jedna_osoba), wpisane tylko przy pierwszym pakiecie po decyzji
+    zdarzenia      zdarzenia z tej decyzji (np. weszla_jedna_osoba) i odbicia karty w panelu (karta, karta:<id>),
+                   wpisane tylko przy pierwszym pakiecie po decyzji
     anomalie       klucze aktywnych anomalii (rozdzielone ';')
     energia_6s, ruch_4s, zmiana_kanalu   główne cechy decyzji (energia / pusta sala, udział aktywnych ramek, zmiana profilu / szum)
 
@@ -46,6 +47,10 @@ class CsvRecorder:
         self.dec = ([f"{out['t']:.3f}", mode] + [int(bool(F.get(k))) if decided else "" for k in FLAGS]
                     + [None, ";".join(out.get("anomaly_keys", []))]
                     + ["" if f.get(src) is None else f[src] for _, src in FEATS])
+
+    def mark(self, event):
+        """Zdarzenie spoza silnika (np. odbicie karty w panelu) – trafia do kolumny `zdarzenia` najbliższego pakietu."""
+        self.events = ";".join(x for x in (self.events, event) if x)
 
     def packet(self, fields):
         """fields: 32 pola linii strumienia (jak wiersz pliku nagrania esp_workshop)."""

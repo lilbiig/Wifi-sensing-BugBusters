@@ -601,6 +601,11 @@ class Engine:
         af = float(act4.mean()) if len(E4) else 0.0
         er4 = float(np.median(r4)) if len(E4) else 0.0
         er6 = float(np.median(E6) / ref["E"] - z6) if len(E6) else 0.0
+        # obecność i "pewnie pusto": energia BEZ odejmowania szumu – drobne ruchy siedzącej osoby (pisanie, gesty) dają
+        # widmo podobne do szumu i korekta je wycinała (osoba przy laptopie niewidoczna, a jej sekundy wchłaniane do podstawy)
+        r4raw = E4 / ref["E"]
+        af_raw = float((r4raw > T_ACTIVE_E).mean()) if len(E4) else 0.0
+        er4_raw = float(np.median(r4raw)) if len(E4) else 0.0
         speed = float(np.percentile(F4[act4], 90) * LAMBDA) if act4.sum() >= 3 else None
         speed50 = float(np.median(F4[act4]) * LAMBDA) if act4.sum() >= 3 else None
         devs = [d for d in (self._dev2(rec, ref, n, now) for n in ref["links"]) if d is not None]
@@ -624,7 +629,7 @@ class Engine:
                                    "path_speed_p50": _f(speed50, 2), "dev_min_links": _f(dev_min, 2), "hi_ratio": _f(hi4, 2)}
                 return self._finish(out, rec)
             self._finish_walk(now)
-        raw = {"obecnosc": dev > T_PRESENCE_DEV or af >= T_PRESENCE_ACTIVE or er4 >= T_PRESENCE_ENERGY,
+        raw = {"obecnosc": dev > T_PRESENCE_DEV or af_raw >= T_PRESENCE_ACTIVE or er4_raw >= T_PRESENCE_ENERGY,
                "ruch": af >= T_MOVING_ACTIVE,
                "wiele_osob": er6 >= self.t_multi}
         # więcej niż 1 osoba bez ruchu: wszystkie łącza wyraźnie zaburzone (tylko z kalibracji z osobą)
@@ -655,7 +660,7 @@ class Engine:
                                       "doors": [], "from_empty": False})
         self.was_present = self.present
         out["af_sec"] = rec["af"]
-        sure_empty = dev < 0.5 * T_PRESENCE_DEV and af < 0.05 and er4 < 1.3
+        sure_empty = dev < 0.5 * T_PRESENCE_DEV and af_raw < 0.05 and er4_raw < 1.3
         rec["state"] = "moving" if moving else "present" if self.present else "empty" if sure_empty else "uncertain"
         rec["er"] = er4
         F = out["flags"]
@@ -665,7 +670,7 @@ class Engine:
                            "energy_ratio_6s": _f(er6, 2), "path_speed_p90": _f(speed, 2), "rel_to_typical_motion": _f(rel, 2),
                            "path_speed_p50": _f(speed50, 2), "dev_min_links": _f(dev_min, 2), "wzm_votes": votes,
                            "hi_ratio": _f(hi4, 2), "noise": _f(z4, 2), "hi_floor": _f(self.hi_floor, 2),
-                           "multi_static": bool(static_multi)}
+                           "energy_ratio_4s_raw": _f(er4_raw, 2), "multi_static": bool(static_multi)}
         for name, rl in ref["links"].items():                      # cechy wszystkich łączy (diagnostyka)
             if name in rec["links"]:
                 cur = rec["links"][name]

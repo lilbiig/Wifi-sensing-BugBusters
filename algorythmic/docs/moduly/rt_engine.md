@@ -110,6 +110,7 @@ stateDiagram-v2
                "hi_ratio": 1.4,          # energia pasma ≥ 13 Hz / pusta sala (szybkie składowe, mediana 4 s)
                "noise": 0.0,             # szum szerokopasmowy odjęty od energii ruchu (× pustej sali, patrz NOISE_ALPHA)
                "hi_floor": 1.0,          # poziom hi_ratio w sekundach bez ruchu z ostatnich 2 min
+               "energy_ratio_4s_raw": 9.4,   # er4 bez odejmowania szumu – do obecności i „pewnie pusto”
                "wzm_votes": 0,
                "dev1s_STA→RX1": 40.3, "mi_STA→RX1": 2.1, "rssi_STA→RX1": -1.0, …},   # diagnostyka per łącze
   "events": [{"t": 1764604676.5, "event": "weszla_jedna_osoba", "energy_after": 4.1, "doors": [], "from_empty": True}],
@@ -159,7 +160,7 @@ Zdarzenia (`event`): `weszla_jedna_osoba`, `weszlo_wiecej_niz_jedna` (z `update:
 | `T_MOVING_ACTIVE` | 0,30 | udział aktywnych ramek → ktoś idzie |
 | `T_MULTI_ENERGY` | 5,2 | mediana energii 6 s / podstawa → więcej niż jedna osoba |
 | `BAND_HI`, `BAND_LO` | 13 Hz; 1–6,5 Hz | górne pasmo Dopplera (> 1,6 m/s zmiany ścieżki: szybkie ruchy i szum szerokopasmowy) i pasmo chodu |
-| `NOISE_ALPHA` | 0,2 | szum szerokopasmowy `n = max(0, (hi−1) − 0,2·(lo−1)) / 0,8` (× pustej sali) jest odejmowany od energii ruchu i ramek aktywnych: szum podnosi całe widmo równo, chód głównie 1–6 Hz |
+| `NOISE_ALPHA` | 0,2 | szum szerokopasmowy `n = max(0, (hi−1) − 0,2·(lo−1)) / 0,8` (× pustej sali) jest odejmowany od energii ruchu i ramek aktywnych (ruch, liczba osób, wzmożenie; obecność i „pewnie pusto” liczone bez korekty): szum podnosi całe widmo równo, chód głównie 1–6 Hz |
 | `WZM_E_K`, `T_WZM_REL` | 1,5; 2,0 | głosy wzmożenia: energia ≥ 1,5 × `t_multi`; energia ≥ 2× typowego ruchu z 5 min (po 1 głosie) |
 | `WZM_HI_K`, `T_WZM_HI`, `WZM_HI_VOTES` | 1,2; 3,0; 2 | głos „szybkie składowe”: `hi_ratio` ponad poziom bez ruchu ≥ 1,2 × chód z kalibracji (bez kalibracji ≥ 3×); waży 2 głosy |
 | `WZM_VOTES` | 2 | wzmożony ruch = ktoś idzie i suma głosów ≥ 2 |

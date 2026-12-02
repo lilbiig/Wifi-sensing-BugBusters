@@ -90,13 +90,14 @@ def in_hours(ts, ranges):
 
 
 class Panel:
-    def __init__(self, port=8000, host="127.0.0.1", card_window=15.0, hold_s=20.0, closed_hours=None, open_browser=True,
+    def __init__(self, port=8000, host="127.0.0.1", card_window=20.0, hold_s=20.0, closed_hours=None, open_browser=True,
                  shows=None):
         self.lock = threading.Lock()
         self.card_window, self.hold_s = card_window, hold_s
         self.closed_hours = closed_hours or []
         self.smoke, self.zone_manual, self.no_card_alarm = False, None, False   # zone_manual: None = wg godzin
         self.pending_cards, self.cards = deque(), deque(maxlen=20)              # [t, użyta]
+        self.on_card = None             # (t, id) przy każdym odbiciu karty – np. znacznik w nagraniu CSV (--nagraj)
         self.blocks = {k: {"status": "czuwanie", "detail": "", "alarm_since": None, "until": None, "latched": False,
                            "wyciszony": False} for k in BLOCKS}
         self.log = deque(maxlen=60)
@@ -468,6 +469,8 @@ class Panel:
                 ident = self.pending_cards.popleft()
                 self.cards.append([t, False])
                 self._log(t, "wejscie_karta", f"odbito kartę{' ' + ident if ident else ''}", "info")
+                if self.on_card:
+                    self.on_card(t, ident)
             if mode.startswith(WARMUP):
                 return self.new
 
@@ -583,9 +586,10 @@ def main():
     ap.add_argument("--host", default="127.0.0.1")
     add_show_args(ap)
     ap.add_argument("--godziny-zamkniecia", default="", metavar="22:00-06:00,...")
+    ap.add_argument("--okno-karty", type=float, default=20.0, metavar="S", help="panel: ile sekund po odbiciu karty liczy się wejście (domyślnie 20; wykrycie 2 osób trwa 6–10 s od wejścia w strefę łącza)")
     ap.add_argument("--bez-przegladarki", action="store_true")
     a = ap.parse_args()
-    p = Panel(a.port, a.host, closed_hours=[h for h in a.godziny_zamkniecia.split(",") if h],
+    p = Panel(a.port, a.host, card_window=a.okno_karty, closed_hours=[h for h in a.godziny_zamkniecia.split(",") if h],
               open_browser=not a.bez_przegladarki, shows=shows_from_args(a))
     print(p.describe(), flush=True)
     last = None

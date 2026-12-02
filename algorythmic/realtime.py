@@ -223,6 +223,7 @@ def main():
         p.add_argument("--bez-przegladarki", action="store_true", help="panel: nie otwieraj przeglądarki")
         p.add_argument("--godziny-zamkniecia", default="", metavar="22:00-06:00,...",
                        help="panel: godziny, w których strefa jest zamknięta")
+        p.add_argument("--okno-karty", type=float, default=20.0, metavar="S", help="panel: ile sekund po odbiciu karty liczy się wejście (domyślnie 20; wykrycie 2 osób trwa 6–10 s od wejścia w strefę łącza)")
         if p is not rr:
             from panel import add_show_args
             add_show_args(p)
@@ -240,7 +241,7 @@ def main():
     if args.panel and args.mode != "report":
         from panel import Panel
         from panel import shows_from_args
-        panel = Panel(args.panel, closed_hours=[h for h in args.godziny_zamkniecia.split(",") if h],
+        panel = Panel(args.panel, card_window=args.okno_karty, closed_hours=[h for h in args.godziny_zamkniecia.split(",") if h],
                       open_browser=not args.bez_przegladarki, shows=shows_from_args(args))
         say("# " + panel.describe())
 
@@ -255,6 +256,8 @@ def main():
             from recorder import CsvRecorder
             rec = CsvRecorder(args.nagraj or os.path.join(ROOT, "output", f"nagranie_{E.datetime.now():%Y%m%d_%H%M%S}.csv"))
             say(f"# nagrywanie danych z odbiorników z flagami: {os.path.relpath(rec.path, ROOT)}")
+            if panel:
+                panel.on_card = lambda t, ident: rec.mark("karta" + (f":{ident}" if ident else ""))
         run(src, eng, Printer(args.changes_only, log=args.log), panel, keys=True, recorder=rec)
         if rec:
             say(f"# nagranie zapisane: {os.path.relpath(rec.path, ROOT)} ({rec.rows} pakietów)")

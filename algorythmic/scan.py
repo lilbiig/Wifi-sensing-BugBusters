@@ -289,6 +289,7 @@ def main():
                     help="panel alarmowy w przeglądarce (domyślnie port 8000)")
     ap.add_argument("--bez-przegladarki", action="store_true", help="panel: nie otwieraj przeglądarki")
     ap.add_argument("--godziny-zamkniecia", default="", metavar="22:00-06:00,...", help="panel: godziny zamknięcia strefy")
+    ap.add_argument("--okno-karty", type=float, default=20.0, metavar="S", help="panel: ile sekund po odbiciu karty liczy się wejście (domyślnie 20; wykrycie 2 osób trwa 6–10 s od wejścia w strefę łącza)")
     from panel import add_show_args
     add_show_args(ap)
     args = ap.parse_args()
@@ -311,9 +312,12 @@ def main():
     from panel import shows_from_args
     if args.panel or shows_from_args(args):
         from panel import Panel
-        panel = Panel(args.panel or 8000, closed_hours=[h for h in args.godziny_zamkniecia.split(",") if h],
+        panel = Panel(args.panel or 8000, card_window=args.okno_karty,
+                      closed_hours=[h for h in args.godziny_zamkniecia.split(",") if h],
                       open_browser=not args.bez_przegladarki, shows=shows_from_args(args))
         print(panel.describe(), flush=True)
+        if rec:
+            panel.on_card = lambda t, ident: rec.mark("karta" + (f":{ident}" if ident else ""))
     dash = Dashboard(calib, report_path, panel, args.walk_s if calib else 0.0)
 
     if args.no_sender:

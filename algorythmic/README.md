@@ -62,7 +62,7 @@ pomieszczenia na schemacie:
 
 | kamera / pomieszczenie | scenariusz | poziom | kiedy | gaśnie |
 |---|---|---|---|---|
-| K1 Hol wejściowy | wejście na kartę | ALARM | w ciągu 15 s od odbicia karty pojawi się więcej niż jedna osoba w ruchu; opcjonalnie wejście do pustej sali bez karty | po 20 s albo po potwierdzeniu |
+| K1 Hol wejściowy | wejście na kartę | ALARM | w ciągu 20 s (`--okno-karty`) od odbicia karty pojawi się więcej niż jedna osoba w ruchu; opcjonalnie wejście do pustej sali bez karty | po 20 s albo po potwierdzeniu |
 | K2 Magazyn | zadymienie | ALARM | dym włączony i ktoś jest w sali (obraz w bloku jest wtedy „zadymiony”) | 5 s po ustaniu warunku |
 | K3 Serwerownia | strefa zamknięta | ALARM | strefa zamknięta (przełącznik albo `--godziny-zamkniecia 22:00-06:00`) i ktoś jest w sali | 5 s po ustaniu warunku |
 | K4 Open space | wzmożony ruch | ostrzeżenie | flaga „wzmożony ruch” | 5 s po ustaniu warunku |
@@ -182,7 +182,7 @@ z trafnych sekund przy włączonej i wyłączonej flagi:
 
 | flaga | sala pusta przy starcie (dlugie2) | ktoś w sali przy starcie (1605) |
 |---|---|---|
-| ktoś jest | 100% | 57% |
+| ktoś jest | 100% | 50% |
 | ktoś idzie | 100% | 100% |
 | więcej niż jedna osoba | 81% | 70% |
 | wzmożony ruch | 66% | 99% |

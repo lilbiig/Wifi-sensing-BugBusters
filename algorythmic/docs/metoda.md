@@ -76,8 +76,11 @@ Człowiek daje widmo opadające z częstotliwością (przy 1,25 Hz 14–72×, pr
 dawała „ktoś idzie” w 94% sekund. Dlatego szacujemy poziom szumu jako tę część nadwyżki górnego pasma, której ruch człowieka nie tłumaczy:
 `n = max(0, (hi − 1) − 0,2·(lo − 1)) / 0,8`, gdzie `hi` i `lo` to mediany z 4 s energii pasma ≥ 13 Hz i 1–6,5 Hz
 względem pustej sali (u człowieka nadwyżka górnego pasma to ≤ ~0,1 nadwyżki pasma chodu, przy szumie obie są równe).
-`n` odejmujemy od energii każdej ramki przed liczeniem `af`, `er4` i `er6`, a przy szumie bez ruchu zgłaszamy anomalię
-`szum_szerokopasmowy`. Odejmowanie całej nadwyżki górnego pasma też usuwało szum, ale zaniżało energię kilku idących
+`n` odejmujemy od energii każdej ramki przed liczeniem `af`, `er4` i `er6` dla ruchu, liczby osób i wzmożenia, a przy
+szumie bez ruchu zgłaszamy anomalię `szum_szerokopasmowy`. **Obecność i „pewnie pusto” liczymy z energii bez korekty:**
+drobne ruchy siedzącej osoby (pisanie na laptopie, gesty) też dają płaskie widmo i korekta je wycinała. W teście
+z 2 grudnia (06:40, 9 m) „ktoś jest” spadło przez to z 510 do 188 s, a sekundy uznane za puste wchłaniały osobę do
+podstawy pustej sali. Odejmowanie całej nadwyżki górnego pasma też usuwało szum, ale zaniżało energię kilku idących
 osób (1605: „więcej niż 1” 0,69 → 0,48).
 
 Z ramek liczymy cechy decyzji (`Engine.step`):
@@ -145,7 +148,7 @@ Dlatego każda sesja zaczyna się od kalibracji.
 Surowe wyniki w każdej sekundzie:
 
 ```
-obecność   = dev > 6  lub  af ≥ 0,15  lub  er4 ≥ 1,6
+obecność   = dev > 6  lub  af ≥ 0,15  lub  er4 ≥ 1,6        (af, er4 bez odejmowania szumu)
 ruch       = af ≥ 0,30
 wiele_osób = er6 ≥ T_multi                  (domyślnie 5,2; z kalibracji z osobą: 1,1 × p90 energii chodu jednej osoby)
              [lub bez_ruchu*: dev_min ≥ 2 × mediana z chodu – wyłączone, STATIC_MULTI = False]

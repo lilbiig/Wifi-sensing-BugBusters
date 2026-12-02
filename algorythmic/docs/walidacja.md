@@ -90,7 +90,7 @@ U góry zdarzenia: operator (szare trójkąty) i system (kolorowe znaczniki).*
 
 | flaga | sekund ocenionych | czułość | swoistość | trafność zbalansowana |
 |---|---|---|---|---|
-| ktoś jest | 457 | 93% (399/427) | **20% (6/30)** | **57%** |
+| ktoś jest | 457 | 93% (399/427) | **7% (2/30)** | **50%** |
 | ktoś idzie | 50 | 100% (10/10) | 100% (40/40) | **100%** |
 | więcej niż 1 osoba | 457 | 62% (82/132) | 78% (255/325) | **70%** |
 | wzmożony ruch | 478 | 100% (4/4) | 98% (465/474) | **99%** |
@@ -152,6 +152,18 @@ Co pokazały te dane:
   AUC 1,00 przy 9 i 5 m (chód ~1×, wzmożenie 2–3×).
 - **Obecność** była prawdziwa przez cały czas prób (zawsze ktoś w sali), więc te próby nie mówią nic o fałszywej
   obecności w pustej sali.
+
+### Test 2 grudnia, 06:40 (~9 m: obecność, potem wejścia na kartę)
+
+`output/nagranie_20261202_064038.csv`, bez osi czasu (opis operatora: najpierw wejścia i wyjścia z nieruchomym
+staniem w sali, potem na zmianę 1 i 2 osoby po odbiciu karty; przez cały test z kartą jedna osoba siedziała przy laptopie).
+
+- **Obecność:** silnik z odejmowaniem szumu także w obecności dawał „ktoś jest” tylko przez 188 s (gasło kilka sekund
+  po wejściu nieruchomej osoby). Po zmianie (obecność z energii bez korekty) 510 s – tyle co przed 2 grudnia.
+- Kalibracja z osobą w tym nagraniu jest pominięta w ocenie (nieudane nagranie); działały progi domyślne.
+- **Wejścia:** odcinki ruchu dzielą się na słabe (szczyt energii 3,2–3,9×) i silne (9–23×); flaga „więcej niż 1”
+  włączała się 6–14 s od początku silnego odcinka, stąd okno karty 20 s (`--okno-karty`). Bez znaczników kart nie da
+  się sprawdzić, które odcinki to wejścia dwóch osób.
 
 ### Podsumowanie
 
