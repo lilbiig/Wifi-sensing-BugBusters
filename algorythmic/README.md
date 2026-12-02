@@ -4,6 +4,9 @@ Wykrywanie sytuacji w sali na podstawie CSI z ESP32: jeden nadajnik i dwa odbior
 Działa na żywo z płytek USB albo na zadanym pliku CSV. Używa wyłącznie przetwarzania sygnału i stałych progów,
 bez uczenia maszynowego.
 
+**Dokumentacja:** [docs/](docs/README.md): przegląd i architektura, [metoda analizy z wykresami](docs/metoda.md),
+[walidacja na nagraniach z osią czasu](docs/walidacja.md) i [opis każdego modułu](docs/README.md#spis-treści).
+
 ## Instalacja
 
 ```bash
@@ -195,5 +198,6 @@ z trafnych sekund przy włączonej i wyłączonej flagi:
 | `rt_sources.py` | źródła pakietów: strumień UDP z esp_workshop i pliki CSV |
 | `dsp.py` | normalizacja AGC, filtr Hampela, resampling, filtr, PCA |
 | `debounce.json` | liczby sekund potwierdzających flagi |
+| `docs/` | dokumentacja projektu i modułów, wykresy (`docs/make_figures.py` liczy je z nagrań) |
 | `state/` | historia i kalibracja (tworzone w trakcie działania, poza gitem) |
 | `output/` | raporty z `report` (poza gitem) |

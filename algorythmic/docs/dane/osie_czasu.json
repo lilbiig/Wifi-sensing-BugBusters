@@ -1,0 +1,48 @@
+{
+ "opis": "Osie czasu podane przez operatora (czas z wideo, przybliżony). Segment: [od, do, liczba osób, ruch 1/0, wzmożony 1/0, opis]; null = nie wiadomo. Zdarzenie: [czas, wejscie|wyjscie, liczba osób]. Czas wideo; przesunięcie względem danych szacuje docs/make_figures.py.",
+ "1605": {
+  "file": "esp_workshop/data/20261201_1605/0/0_osoba1_01.csv",
+  "segments": [
+    [0, 8, 1, 0, 0, "ktoś siedzi"],
+    [8, 18, 1, 1, 0, "ktoś chodzi"],
+    [18, 37, 1, 0, 0, "ktoś siedzi"],
+    [37, 50, 1, 1, 0, "ktoś chodzi"],
+    [50, 89, 0, 0, 0, "ktoś wyszedł, nikogo nie ma"],
+    [89, 103, 1, 1, 0, "wchodzi jedna osoba, chodzi"],
+    [103, 108, 2, null, 0, "ktoś wchodzi"],
+    [108, 201, 3, null, 0, "ktoś wchodzi"],
+    [201, 214, 3, null, 1, "wzmożony ruch"],
+    [214, 231, 3, null, 0, "koniec wzmożonego ruchu"],
+    [231, 240, 2, null, 0, "jedna osoba wyszła"],
+    [240, 285, 3, null, 0, "jedna osoba weszła"],
+    [285, 315, null, null, 0, "ok. minuty później dwie osoby wyszły (czas niepewny)"],
+    [315, 600, 1, null, 0, "w sali została jedna osoba"]
+  ],
+  "events": [[50, "wyjscie", 1], [89, "wejscie", 1], [103, "wejscie", 1], [108, "wejscie", 1],
+             [231, "wyjscie", 1], [240, "wejscie", 1], [300, "wyjscie", 2]]
+ },
+ "dlugie2": {
+  "file": "esp_workshop/data/dlugie2/0/0_osoba1_01.csv",
+  "segments": [
+    [-30, 15, 0, 0, 0, "pokój pusty"],
+    [15, 53, 3, 1, 0, "weszły 3 osoby, spokojnie chodzą"],
+    [53, 68, 1, null, 0, "dwie osoby wyszły"],
+    [68, 80, 1, 0, 0, "ktoś siedzi"],
+    [80, 86, 1, 1, 0, "ktoś idzie"],
+    [86, 96, 1, 0, 0, "ktoś leży"],
+    [96, 106, 1, 1, 0, "ktoś wstaje i chodzi"],
+    [106, 114, 3, 1, 0, "wchodzi więcej niż jedna osoba"],
+    [114, 134, 3, 1, 1, "wzmożony ruch"],
+    [134, 142, 2, null, null, "ktoś wybiega, potem koniec wzmożonego ruchu"],
+    [142, 162, 2, null, 0, ""],
+    [162, 176, 3, 1, 1, "ktoś wbiega, wzmożony ruch"],
+    [176, 220, 3, null, 0, "koniec wzmożonego ruchu"],
+    [220, 238, 2, null, 0, "ktoś wychodzi"],
+    [238, 251, 1, 0, 0, "ktoś wychodzi, została jedna siedząca osoba"],
+    [251, 274, 2, null, 0, "ktoś wchodzi, późno zamyka drzwi"],
+    [274, 330, 3, null, 0, "ktoś wchodzi"]
+  ],
+  "events": [[15, "wejscie", 3], [53, "wyjscie", 2], [106, "wejscie", 2], [134, "wyjscie", 1],
+             [162, "wejscie", 1], [220, "wyjscie", 1], [238, "wyjscie", 1], [251, "wejscie", 1], [274, "wejscie", 1]]
+ }
+}
