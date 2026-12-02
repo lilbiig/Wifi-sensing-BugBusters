@@ -124,7 +124,8 @@ Te same opcje przyjmuje `realtime.py live|replay --panel`.
 * Filtry wyświetlania są w `web/panel.html` (wystarczy odświeżyć stronę):
   * `PROG_AKT` i `PROG_OBEC` to próg aktywacji;
   * `POTW_WEJ_S` to czas (s) z rzędu ponad progiem, zanim mapa się zapali;
-  * `PROG_GASZ` to histereza gaszenia;
+  * `PROG_GASZ` i `POTW_WYJ_S` to histereza gaszenia: mapa gaśnie po `POTW_WYJ_S` s z rzędu poniżej `PROG_GASZ` × próg;
+  * `KOMP_OKNA_S` kompensuje opóźnienie okna 2 s względem filmu (klatka z t + 0,75 s);
   * `POTW_SKOK_S` mówi, ile sekund z rzędu musi się utrzymać strefa odległa o więcej niż 1 kratkę, zanim zastąpi bieżącą.
   * `POTW_ZMIANA_S` to samo dla strefy sąsiedniej (bez jednoklatkowych mignięć);
   * `WSPARCIE` i `P_MIN`: strefa świeci tylko tam, gdzie świeci heatmapa (średnia jasność strefy ≥ `WSPARCIE` × maksimum), wybierana jest najbardziej prawdopodobna taka strefa.

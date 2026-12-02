@@ -26,3 +26,5 @@ data/**/model.joblib
 
 # Eksport z Filter Lab (odtwarzalny z data/ + filtrów: ./esp.sh filters -- --export ...)
 data_filtered/
+
+data/stream_*

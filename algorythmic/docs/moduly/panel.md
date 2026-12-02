@@ -110,9 +110,10 @@ Wszystkie zmiany stanu odbywają się pod `self.lock`, bo serwer HTTP jest wielo
   (czas wideo = pozycja CSI − start wideo). Heatmapa bierze klatkę z tego samego zegara.
 - **Filtry mapy stref** (stałe na początku sekcji mapy w `panel.html`, liczone raz dla całego nagrania w `zPrep`):
   - próg aktywacji `PROG_AKT` / `PROG_OBEC`: poniżej niego mapa jest „ciemna”, bez strefy i pozycji;
-  - mapa zapala się po `POTW_WEJ_S` s ponad progiem i gaśnie poniżej `PROG_GASZ` × próg;
+  - mapa zapala się po `POTW_WEJ_S` s ponad progiem i gaśnie po `POTW_WYJ_S` s z rzędu poniżej `PROG_GASZ` × próg;
   - strefa musi być wsparta przez heatmapę: średnia jasność strefy ≥ `WSPARCIE` × maksimum, prawdopodobieństwo ≥ `P_MIN`;
   - zmiana strefy na sąsiednią musi się utrzymać `POTW_ZMIANA_S` s, a na odległą o więcej niż 1 kratkę `POTW_SKOK_S` s.
+  - klatka opisuje ostatnie 2 s, więc spóźnia się względem filmu; przy czasie filmu t pokazywana jest klatka z t + `KOMP_OKNA_S` (0,75 s).
 - Stan pobierany jest co 0,5 s (`/api/stan`). Brak połączenia sygnalizuje plakietka w nagłówku.
 - Parametry testowe w adresie: `#kamera=<blok>` otwiera okno bloku, `#autokamera` włącza kamerę, `#pokaz` / `#strefy`
   otwiera okno mapy stref.

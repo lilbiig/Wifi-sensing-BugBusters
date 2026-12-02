@@ -476,8 +476,8 @@ function zTick(){
   zEngine(t);
   const cv=$("zcan");
   if(!Z.doc){cv.style.height="0px";$("zstat").textContent=k.aktywny?(Z.dane?"mapa stref niedostępna dla tego nagrania":"wczytuję…"):"";$("zbars").innerHTML="";return}
-  const fr=Z.doc.frames;let lo=0,hi=fr.length-1;
-  while(lo<hi){const m=(lo+hi+1)>>1;if(fr[m].t<=t)lo=m;else hi=m-1}
+  const fr=Z.doc.frames,tz=t+KOMP_OKNA_S;let lo=0,hi=fr.length-1;
+  while(lo<hi){const m=(lo+hi+1)>>1;if(fr[m].t<=tz)lo=m;else hi=m-1}
   zDraw(fr[lo]);
 }
 const STOPS=[[0,[0,0,4]],[.25,[87,16,110]],[.5,[188,55,84]],[.75,[249,142,9]],[1,[252,255,164]]];
@@ -485,13 +485,19 @@ function cmap(x){x=Math.max(0,Math.min(1,x));for(let k=1;k<STOPS.length;k++){con
 const off=document.createElement("canvas");
 // próg aktywacji mapy: poniżej niego (wszystkie kafelki praktycznie czarne – osoba poza obszarem między płytkami)
 // nie podświetlamy strefy ani pozycji, bo model i tak „zgadywałby”. Względem skali kolorów i progu obecności.
-const PROG_AKT=0.25, PROG_OBEC=1.7;     // ułamek skali kolorów, wielokrotność progu obecności z live_map
-const PROG_GASZ=0.75;   // raz zapalona mapa gaśnie dopiero poniżej PROG_GASZ × próg (bez migotania na granicy progu)
-const POTW_WEJ_S=0.5;  // tyle sekund z rzędu ponad progiem, zanim mapa się zapali – pojedyncza szpilka nie zapala
-const POTW_SKOK_S=0.5; // strefa dalej niż 1 kratka od bieżącej musi się utrzymać tyle sekund z rzędu, zanim ją pokażemy
+// Wartości dobrane na nagraniu pokazowym (pokaz + IMG_3163): pozycja osoby z filmu vs strefa po filtrach.
+// Próg zapalenia 1,5 × próg obecności (4,5) i gaszenia 0,8 × (3,6) – oba powyżej szumu pustej sali (do ~3,3).
+const PROG_AKT=0.15, PROG_OBEC=1.5;     // ułamek skali kolorów, wielokrotność progu obecności z live_map
+const PROG_GASZ=0.8;   // raz zapalona mapa gaśnie dopiero poniżej PROG_GASZ × próg (bez migotania na granicy progu)
+const POTW_WEJ_S=0.25; // tyle sekund z rzędu ponad progiem, zanim mapa się zapali – pojedyncza szpilka nie zapala
+const POTW_SKOK_S=1.5; // strefa dalej niż 1 kratka od bieżącej musi się utrzymać tyle sekund z rzędu, zanim ją pokażemy
 const POTW_ZMIANA_S=0.25; // zmiana na strefę sąsiednią też musi się utrzymać (bez jednoklatkowych mignięć)
-const TRZYMAJ_S=1.5;   // przez tyle sekund pamiętamy ostatnią strefę (po chwilowym spadku pewności modelu)
-const WSPARCIE=0.5;    // strefa może się podświetlić tylko, gdy jej średnia jasność na heatmapie ≥ WSPARCIE × najjaśniejszy punkt
+const POTW_WYJ_S=2.0;  // raz zapalona mapa gaśnie dopiero po tylu sekundach z rzędu poniżej progu gaszenia
+// Klatka opisuje ostatnie 2 s (okno), więc reaguje z opóźnieniem względem filmu, najbardziej przy wyjściu z łącza.
+// W pokazie z nagrania kompensujemy to: przy czasie filmu t pokazujemy klatkę z t + KOMP_OKNA_S (dobrane na filmie).
+const KOMP_OKNA_S=0.75;
+const TRZYMAJ_S=2.5;   // przez tyle sekund pamiętamy ostatnią strefę (po chwilowym spadku pewności modelu)
+const WSPARCIE=0.6;    // strefa może się podświetlić tylko, gdy jej średnia jasność na heatmapie ≥ WSPARCIE × najjaśniejszy punkt
 const P_MIN=0.15;      // minimalne prawdopodobieństwo modelu dla strefy wspartej przez heatmapę
 const zThr=d=>Math.max(PROG_AKT*d.vmax,PROG_OBEC*(d.prog||3));
 const zCell=id=>{const m=/^([abc])([12])$/i.exec(id||"");return m?["abc".indexOf(m[1].toLowerCase()),+m[2]]:null};
@@ -509,12 +515,13 @@ function zPick(d,f){let best=null,bp=P_MIN;
 // f.akt – mapa zapalona (histereza + potwierdzenie wejścia), f.zs – strefa pokazywana po filtrach.
 function zPrep(d){
   const thr=zThr(d),st=d.step||0.25,fr=s=>Math.max(1,Math.round(s/st));
-  const POTW_WEJ=fr(POTW_WEJ_S),POTW_SKOK=fr(POTW_SKOK_S),POTW_ZMIANA=fr(POTW_ZMIANA_S);
-  let akt=false,nad=0,cur=null,curT=-1e9,cand=null,n=0;
+  const POTW_WEJ=fr(POTW_WEJ_S),POTW_WYJ=fr(POTW_WYJ_S),POTW_SKOK=fr(POTW_SKOK_S),POTW_ZMIANA=fr(POTW_ZMIANA_S);
+  let akt=false,nad=0,pod=0,cur=null,curT=-1e9,cand=null,n=0;
   for(const f of d.frames){
     let m=0;for(const r of f.img)for(const v of r)if(v>m)m=v;f.amax=m;
     nad=m>=thr?nad+1:0;
-    akt=akt?m>=PROG_GASZ*thr:nad>=POTW_WEJ;f.akt=akt;
+    pod=m<PROG_GASZ*thr?pod+1:0;
+    akt=akt?pod<POTW_WYJ:nad>=POTW_WEJ;f.akt=akt;
     if(!akt){f.zs=null;cand=null;n=0;continue}
     const ref=cur&&f.t-curT<=TRZYMAJ_S?cur:null,c=zPick(d,f);
     if(c&&c===ref){cur=c;curT=f.t;cand=null;n=0;f.zs=c;continue}

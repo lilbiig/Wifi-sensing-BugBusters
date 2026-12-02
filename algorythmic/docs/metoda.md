@@ -300,9 +300,12 @@ i `pokaz.py`:
 - **W pokazie** (`pokaz.py`) klatki są liczone co 0,12 s z kroczącego okna 2 s. Wynik każdego łącza to mediana
   z 3 ostatnich klatek, więc pojedyncza szpilka nie zapala mapy.
 - **W panelu** strefa świeci tylko wtedy, gdy:
-  - mapa przekracza próg aktywacji;
-  - heatmapa świeci w tej strefie;
-  - zmiana strefy utrzymała się chwilę: 0,25 s dla strefy sąsiedniej, 0,5 s dla odległej.
+  - mapa przekracza próg aktywacji (zapala się powyżej 4,5, gaśnie po 2 s poniżej 3,6; szum pustej sali sięga ~3,3);
+  - heatmapa świeci w tej strefie (średnio ≥ 60% maksimum);
+  - zmiana strefy utrzymała się chwilę: 0,25 s dla strefy sąsiedniej, 1,5 s dla odległej.
+
+  Wartości dobrano na nagraniu pokazowym, porównując strefę po filtrach z pozycją osoby odczytaną z filmu.
+  Klatka opisuje ostatnie 2 s, więc panel pokazuje ją 0,75 s wcześniej względem filmu (kompensacja opóźnienia okna).
 
   Dzięki temu nie ma jednoklatkowych „skoków” na drugi koniec sali (szczegóły: [panel.md](moduly/panel.md#strona-webpanelhtml)).
 
