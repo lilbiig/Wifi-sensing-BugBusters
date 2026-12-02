@@ -4,7 +4,8 @@ Jedno polecenie na test na żywo: uruchamia nadawcę z `esp_workshop`, odbiera j
 i rysuje w terminalu czytelny podgląd flag. Opcjonalnie uruchamia też [panel alarmowy](panel.md).
 
 ```bash
-.venv/bin/python scan.py                                   # odliczanie esp_workshop 10 s, kalibracja 20 s
+.venv/bin/python scan.py                                   # odliczanie esp_workshop 10 s, kalibracja 20 s + osoba 20 s
+.venv/bin/python scan.py --walk-s 0                        # bez kalibracji z osobą
 .venv/bin/python scan.py --delay 5 --calib-s 30
 .venv/bin/python scan.py --rx RX1=/dev/ttyUSB0 --rx RX2=/dev/ttyUSB1
 .venv/bin/python scan.py --baseline state/baseline.json   # bez kalibracji
@@ -45,7 +46,9 @@ sequenceDiagram
 3. **Podgląd** (klasa `Dashboard`) rysowany w bieżącym oknie terminala, bez alternatywnego ekranu, dopasowany do jego
    rozmiaru (`fit` przycina linie z kolorami ANSI):
    - pasek tytułu z godziną i trybem podstawy; łącza z liczbą pakietów/s i ostrzeżenie o milczącym odbiorniku;
-   - pasek postępu kalibracji;
+   - pasek postępu kalibracji pustej sali, potem instrukcja kalibracji z osobą: czekanie na Enter (`'p'` + Enter pomija),
+     a po potwierdzeniu pasek chodu z liczbą sekund, w których osoba faktycznie szła. Klawisze czyta `realtime.read_walk_key`
+     (bez blokowania, przez `select`), a wcześniej naciśnięte klawisze są odrzucane (`realtime.flush_keys`);
    - kafle flag z czasem trwania stanu;
    - paski ruchu, energii i zmiany kanału z naniesionymi progami;
    - ostatnie zmiany flag, zdarzenia, anomalie i status nadawcy.
@@ -58,7 +61,8 @@ sequenceDiagram
 |---|---|
 | `--delay N` | odliczanie esp_workshop przed strumieniem (domyślnie jego 10 s) |
 | `--calib-s N` | kalibracja pustej sali (domyślnie 20, z `--baseline` 0) |
-| `--baseline PLIK` | wczytaj kalibrację |
+| `--baseline PLIK` | wczytaj kalibrację (razem z progami z kalibracji z osobą, jeśli są w pliku) |
+| `--walk-s N` | kalibracja z osobą: tyle sekund chodzi jedna osoba po potwierdzeniu (domyślnie 20; 0 = bez niej) |
 | `--rx RX1=PORT` | port szeregowy odbiornika (można powtórzyć) |
 | `--no-identify` | esp_workshop nie rozpoznaje płytek po MAC (bez resetu) |
 | `--udp-port P` | port RX1 (RX2 = P+1) |

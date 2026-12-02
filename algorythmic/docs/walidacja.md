@@ -43,7 +43,7 @@ w których system orzekł chodzenie, bo tylko wtedy te progi działają.*
 | ktoś jest (dlugie2) | zmiana profilu > 6× szumu | **100%** (13 s) | **98,5%** (137 s) |
 | ktoś idzie (oba nagrania) | udział ramek aktywnych ≥ 0,30 | **98,4%** (61 s) | **100%** (56 s) |
 | więcej niż 1 osoba (gdy ktoś idzie) | mediana energii 6 s ≥ 5,2× | 45% (85 s) | 74% (201 s) |
-| wzmożony ruch (gdy ktoś idzie) | max(E/10, v/1,8, rel/2,5) ≥ 1 | 72% (275 s) | **100%** (20 s) |
+| wzmożony ruch (gdy ktoś idzie) | ≥ 2 z 3 cech wzmożenia (bez kalibracji z osobą) | 84% (275 s) | 85% (20 s) |
 
 Wnioski:
 
@@ -53,8 +53,10 @@ Wnioski:
 - **Liczba osób jest cechą najsłabszą.** Energia ruchu rośnie z liczbą chodzących osób, ale jedna szybko chodząca osoba
   blisko łącza daje tyle samo co dwie spokojne. Ocenę na poziomie flagi (81% / 75%) poprawiają dopiero potwierdzanie
   i okno 6 s. W pojedynczej sekundzie rozkłady w dużej części na siebie zachodzą.
-- **Wzmożony ruch jest wykrywany zawsze, gdy występuje** (100% sekund wzmożonych powyżej progu), kosztem części
-  fałszywych alarmów przy energicznym zwykłym ruchu. Dlatego w panelu jest to **ostrzeżenie**, a nie alarm.
+- **Wzmożony ruch** wymaga zgody 2 z 3 cech. Poprzednia reguła („dowolna z cech”) obejmowała 100% sekund wzmożonych,
+  ale tylko 72% zwykłego ruchu było poniżej progu. Teraz jest 84% i 85%: mniej fałszywych alarmów kosztem krótszego alarmu
+  w czasie epizodu. Z kalibracją z osobą fałszywych epizodów jest jeszcze mniej ([metoda.md, punkt 6](metoda.md#6-od-cech-do-flag)).
+  W panelu to nadal **ostrzeżenie**, a nie alarm.
 
 ## 3. Porównanie z osią czasu operatora
 
@@ -70,13 +72,13 @@ U góry zdarzenia: operator (szare trójkąty) i system (kolorowe znaczniki).*
 | ktoś jest | 150 | 100% (137/137) | 100% (13/13) | **100%** |
 | ktoś idzie | 67 | 100% (46/46) | 100% (21/21) | **100%** |
 | więcej niż 1 osoba | 150 | 84% (102/122) | 79% (22/28) | **81%** |
-| wzmożony ruch | 150 | 100% (16/16) | 90% (121/134) | **95%** |
+| wzmożony ruch | 150 | 75% (12/16) | 90% (121/134) | **83%** |
 
 - Wejście trzech osób do pustej sali (~29 s) zostało rozpoznane jako **„weszło więcej niż jedna osoba”**.
 - Siedzenie i leżenie jednej osoby (~82–110 s): obecność trwa, a „ktoś idzie” gaśnie. System odróżnia więc obecność
   bez ruchu od pustej sali.
-- Oba epizody wzmożonego ruchu (~128–148 s, ~176–190 s) zostały wykryte. Dodatkowe krótkie ostrzeżenia pojawiły się przy
-  energicznym ruchu kilku osób (~40 s, ~63 s, ~226 s).
+- Oba epizody wzmożonego ruchu (~128–148 s, ~176–190 s) zostały wykryte; drugi tylko w końcówce (185–190 s), stąd czułość
+  75%. Dodatkowe ostrzeżenia pojawiły się przy energicznym ruchu kilku osób (~38–47 s, ~158 s, ~198–200 s).
 - Późniejsze wejścia i wyjścia przy osobach w sali są zgłaszane jako „ruch po bezruchu”, zgodnie z założeniem (patrz niżej).
 
 ### 1605 (ktoś w sali przy starcie, bez kalibracji)
@@ -88,13 +90,14 @@ U góry zdarzenia: operator (szare trójkąty) i system (kolorowe znaczniki).*
 | ktoś jest | 457 | 93% (399/427) | **7% (2/30)** | **50%** |
 | ktoś idzie | 50 | 100% (10/10) | 100% (40/40) | **100%** |
 | więcej niż 1 osoba | 457 | 72% (95/132) | 78% (255/325) | **75%** |
-| wzmożony ruch | 478 | 100% (4/4) | 92% (435/474) | **96%** |
+| wzmożony ruch | 478 | 100% (4/4) | 96% (454/474) | **98%** |
 
 - **Obecność nie działa bez kalibracji pustej sali.** Na starcie siedziała osoba, więc „tło startowe” objęło ją jako tło.
   Gdy wyszła (~56–95 s), kanał różnił się od tego tła, więc obecność dalej świeciła. To bezpośredni dowód, że
   **kalibracja pustej sali jest warunkiem poprawnej obecności**. Dlatego `scan.py` domyślnie kalibruje 20 s, a panel pokazuje
   pasek kalibracji.
-- Flagi oparte na ruchu (ktoś idzie, wzmożony ruch) działają mimo złej podstawy: 100% i 96%. Energia Dopplera jest
+- Flagi oparte na ruchu (ktoś idzie, wzmożony ruch) działają mimo złej podstawy: 100% i 98%. Fałszywych sekund
+  wzmożonego ruchu jest 20 (poprzednia reguła: 39). Energia Dopplera jest
   liczona względem szumu, który przy siedzącej osobie jest prawie taki sam jak w pustej sali.
 
 ### Podsumowanie
@@ -151,7 +154,7 @@ w treningu).*
 |---|---|---|
 | obecność wymaga kalibracji pustej sali w tej samej sesji | kanał zależy od ustawienia przedmiotów i płytek; podstawa sprzed 30 min już nie pasowała | domyślna kalibracja 20 s w `scan.py`, pasek kalibracji w panelu, zapis `state/baseline.json` |
 | kierunek ruchu (wejście czy wyjście) przy osobach w sali | 2 łącza nie dają kierunku; próba przez zmianę profilu: zły kierunek ~1/3 przypadków | zdarzenie „ruch po bezruchu”; „weszła osoba” tylko do pustej sali |
-| liczba osób oparta na energii ruchu | dwie spokojne osoby wyglądają jak jedna, jedna energiczna jak dwie | okno 6 s, potwierdzanie 3/10 s; flaga, a nie licznik |
+| liczba osób oparta głównie na energii ruchu | jedna energiczna osoba wygląda jak dwie; bez ruchu dwie osoby blisko siebie albo jedna osoba między łączami są niejednoznaczne | próg energii z kalibracji z osobą, cecha „każde łącze zaburzone” bez ruchu, okno 6 s, potwierdzanie 3/10 s; flaga, a nie licznik |
 | osoba nieruchoma > 3 min może zostać uznana za tło | trwała zmiana bez ruchu jest nieodróżnialna od przestawienia mebla | anomalia „zmiana otoczenia” informuje o przestawieniu podstawy |
 | słaba obecność statyczna w kątach sali | mało łączy, strefa Fresnela nie obejmuje kątów | ruch (Doppler) wykrywa osobę przy wejściu; więcej płytek |
 | walidacja na 2 długich nagraniach z jedną salą | czas hackathonu | progi sprawdzane krzyżowo (dobór na jednym, test na drugim); osie czasu i skrypt w repo do powtórzenia |

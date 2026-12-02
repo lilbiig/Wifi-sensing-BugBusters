@@ -33,13 +33,13 @@
     "n": 67
    },
    "wzm": {
-    "tp": 16,
-    "fn": 0,
+    "tp": 12,
+    "fn": 4,
     "fp": 13,
     "tn": 121,
-    "czulosc": 1.0,
+    "czulosc": 0.75,
     "swoistosc": 0.9029850746268657,
-    "bal_acc": 0.9514925373134329,
+    "bal_acc": 0.8264925373134329,
     "n": 150
    }
   }
@@ -80,11 +80,11 @@
    "wzm": {
     "tp": 4,
     "fn": 0,
-    "fp": 39,
-    "tn": 435,
+    "fp": 20,
+    "tn": 454,
     "czulosc": 1.0,
-    "swoistosc": 0.9177215189873418,
-    "bal_acc": 0.9588607594936709,
+    "swoistosc": 0.9578059071729957,
+    "bal_acc": 0.9789029535864979,
     "n": 478
    }
   }
@@ -109,8 +109,8 @@
    "n_pos": 201
   },
   "wzmożony ruch (gdy ktoś idzie)": {
-   "ponizej_progu_neg": 0.7163636363636363,
-   "powyzej_progu_pos": 1.0,
+   "ponizej_progu_neg": 0.84,
+   "powyzej_progu_pos": 0.85,
    "n_neg": 275,
    "n_pos": 20
   }

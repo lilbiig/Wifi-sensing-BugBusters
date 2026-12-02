@@ -13,6 +13,7 @@ Scenariusze (bloki):
 
 API (JSON): GET /api/stan · POST /api/karta · POST /api/dym?stan=1|0 · POST /api/strefa?stan=1|0|auto
             POST /api/potwierdz?blok=<blok|wszystkie> · POST /api/bez_karty?stan=1|0
+            POST /api/kalibracja?akcja=dalej|pomin  (kalibracja z osobą: osoba jest w sali / pomiń)
 Pokazy z nagrań (pokaz.py), dwa niezależne „cele”, każdy: CSV/folder + opcjonalne wideo, w pętli:
     mapa  kamera K7 (sala konferencyjna): wideo + mapa stref (heatmapa) + flagi silnika z tego samego nagrania;
           reszta panelu bez zmian
@@ -91,6 +92,7 @@ class Panel:
         self.active_anoms = set()
         self.rates, self.prev_counts = {}, {}
         self.view = {"mode": "czekam na dane"}
+        self.eng = None                                  # silnik na żywo (potwierdzenie kalibracji z osobą)
         self.shows = {c: None for c in CELE}             # pokazy z nagrań (pokaz.py)
         self.show_state = {c: {"stan": "", "blad": None, "nr": 0} for c in CELE}
         self.show_req = {c: None for c in CELE}
@@ -166,9 +168,11 @@ class Panel:
         sh.update(vstart=vstart, od=od, do=do, last=None)
 
     @staticmethod
-    def _progi():
-        return {"ruch": E.T_MOVING_ACTIVE, "obecnosc_ruch": E.T_PRESENCE_ACTIVE, "wiele_osob": E.T_MULTI_ENERGY,
-                "wzmozony": E.T_WZM_ENERGY, "zmiana_kanalu": E.T_PRESENCE_DEV}
+    def _progi(eng=None):
+        """Progi do pasków cech; z silnika na żywo, gdy kalibracja z osobą ustawiła własne."""
+        return {"ruch": E.T_MOVING_ACTIVE, "obecnosc_ruch": E.T_PRESENCE_ACTIVE,
+                "wiele_osob": getattr(eng, "t_multi", E.T_MULTI_ENERGY), "wzmozony": getattr(eng, "t_wzm_e", E.T_WZM_ENERGY),
+                "zmiana_kanalu": E.T_PRESENCE_DEV, "z_kalibracji": bool(getattr(eng, "thresholds", None))}
 
     def stop_show(self, cel):
         with self.lock:
@@ -332,6 +336,17 @@ class Panel:
                     except (ValueError, OSError) as e:
                         return self._json({"ok": False, "blad": str(e)}, 400)
                     return self._json({"ok": True})
+                if u.path == "/api/kalibracja":
+                    eng = panel.eng
+                    if eng is None or eng.walk_phase not in ("czekam", "osoba"):
+                        return self._json({"ok": False, "blad": "kalibracja z osobą nie trwa"}, 409)
+                    if q.get("akcja", "dalej") == "pomin":
+                        eng.walk_skip()
+                        panel._log(None, "sala", "kalibracja z osobą pominięta (operator)", "info")
+                    else:
+                        eng.walk_continue()
+                        panel._log(None, "sala", "osoba kalibrująca w sali – start kalibracji z osobą (operator)", "info")
+                    return self._json({"ok": True})
                 if u.path == "/api/pokaz/stop":
                     panel.stop_show(cel)
                     return self._json({"ok": True})
@@ -415,15 +430,20 @@ class Panel:
                     self.rates[l.name] = l.n_total - self.prev_counts.get(l.name, l.n_total)
                     self.prev_counts[l.name] = l.n_total
             mode = out.get("mode") or ""
-            calib = None
-            m = re.search(r"zostało ([\d.]+) s", mode)
-            if m and eng is not None and eng.calib_s:
-                calib = {"zostalo": float(m.group(1)), "razem": eng.calib_s}
+            if eng is not None and hasattr(eng, "walk_phase"):
+                self.eng = eng
+            calib = out.get("kalibracja")
+            if calib is None:
+                m = re.search(r"zostało ([\d.]+) s", mode)
+                if m and eng is not None and eng.calib_s:
+                    calib = {"etap": "pusta", "zostalo": float(m.group(1)), "razem": eng.calib_s}
+            if calib is not None:
+                calib = {**calib, "osoba_s": getattr(eng, "walk_s", 0)}
             self.view = {"t": t, "czas": datetime.fromtimestamp(t).strftime("%H:%M:%S"), "mode": mode.split(",")[0],
                          "kalibracja": calib, "flagi": {k: bool(F.get(k)) for k in FLAG_NAMES},
                          "cechy": {"ruch": f.get("active_fraction"), "energia": f.get("energy_ratio_6s"),
                                    "zmiana_kanalu": f.get("dev_ratio")},
-                         "progi": self._progi(),
+                         "progi": self._progi(eng),
                          "lacza": dict(self.rates), "anomalie": list(out.get("anomalies", []))}
             while self.pending_cards:
                 ident = self.pending_cards.popleft()

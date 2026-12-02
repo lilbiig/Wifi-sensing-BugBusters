@@ -5,12 +5,15 @@
     .venv/bin/python scan.py --delay 5 --calib-s 30   # inne opóźnienie startu i dłuższa kalibracja
     .venv/bin/python scan.py --rx RX1=/dev/ttyUSB0 --rx RX2=/dev/ttyUSB1
     .venv/bin/python scan.py --baseline state/baseline.json   # bez ponownej kalibracji
+    .venv/bin/python scan.py --walk-s 0                       # bez kalibracji z osobą (progi domyślne)
 
 Przebieg:
  1. Startuje nadawca `esp_workshop` (`./esp.sh stream`, a gdy esp_workshop nie ma własnego .venv –
     ten sam `tools/csi_record.py --stream` uruchomiony bezpośrednio). Jego komunikaty, pytania o porty
     i odliczanie widać w tym terminalu.
- 2. Gdy przyjdą pierwsze pakiety UDP, ekran przełącza się na podgląd: kalibracja pustej sali, potem flagi.
+ 2. Gdy przyjdą pierwsze pakiety UDP, ekran przełącza się na podgląd: kalibracja pustej sali (nikt nie wchodzi),
+    potem kalibracja z osobą: program czeka, aż osoba kalibrująca wejdzie do sali i naciśnie Enter (albo przycisk
+    w panelu), po czym ta osoba chodzi normalnie po całej sali przez --walk-s s. Potem flagi.
  3. Ctrl+C kończy: zatrzymuje nadawcę, zapisuje historię (state/), kalibrację i raport zmian flag (output/).
 """
 import argparse
@@ -145,8 +148,8 @@ def logscale(x, lo, hi):
 
 
 class Dashboard:
-    def __init__(self, calib_s, report_path, panel=None):
-        self.calib_s, self.report_path, self.panel = calib_s, report_path, panel
+    def __init__(self, calib_s, report_path, panel=None, walk_s=0.0):
+        self.calib_s, self.report_path, self.panel, self.walk_s = calib_s, report_path, panel, walk_s
         self.since, self.prev_flags = {}, {}
         self.changes, self.events = deque(maxlen=7), deque(maxlen=6)
         self.rates, self.prev_counts = {}, {}
@@ -206,6 +209,16 @@ class Dashboard:
             done = 1 - left / max(self.calib_s, 1)
             L += [f"  {C['b']}{C['yellow']}KALIBRACJA PUSTEJ SALI{C['rst']}  – nie wchodź do sali",
                   f"  {bar(done, min(50, W - 20), 'yellow')}  zostało {left:.0f} s", ""]
+        elif mode.startswith("kalibracja: czekam"):
+            L += [f"  {C['b']}{C['yellow']}KALIBRACJA Z OSOBĄ{C['rst']}  – sala pusta skalibrowana",
+                  f"  Wejdź do sali (jedna osoba) i naciśnij {C['b']}Enter{C['rst']} albo przycisk w panelu,",
+                  f"  potem chodź normalnie po całej sali przez {self.walk_s:.0f} s.  {C['grey']}'p' + Enter pomija ten krok{C['rst']}", ""]
+        elif mode.startswith("kalibracja z osobą"):
+            k = out.get("kalibracja") or {}
+            left = k.get("zostalo", 0)
+            L += [f"  {C['b']}{C['yellow']}KALIBRACJA Z OSOBĄ{C['rst']}  – chodź normalnie po całej sali (tylko jedna osoba)",
+                  f"  {bar(1 - left / max(self.walk_s, 1), min(50, W - 20), 'yellow')}  zostało {left:.0f} s"
+                  f"   {C['grey']}sekund chodu: {k.get('chod_s', 0)} (potrzeba {E.WALK_MIN_S}){C['rst']}", ""]
         elif mode.startswith("kalibracja"):
             L += [f"  {C['yellow']}Zbieram tło (brak kalibracji pustej sali)…{C['rst']}"]
         else:
@@ -226,8 +239,8 @@ class Dashboard:
             L += ["",
                   f"  ruch            {bar(f.get('active_fraction') or 0, bw, 'yellow', (E.T_PRESENCE_ACTIVE, E.T_MOVING_ACTIVE))}"
                   f"  {100 * (f.get('active_fraction') or 0):3.0f}% czasu",
-                  f"  energia ruchu   {bar(logscale(f.get('energy_ratio_6s'), 1, 20), bw, 'mag', (logscale(E.T_MULTI_ENERGY, 1, 20), logscale(E.T_WZM_ENERGY, 1, 20)))}"
-                  f"  {f.get('energy_ratio_6s') or 0:5.1f}× pustej sali",
+                  f"  energia ruchu   {bar(logscale(f.get('energy_ratio_6s'), 1, 40), bw, 'mag', (logscale(eng.t_multi, 1, 40), logscale(eng.t_wzm_e, 1, 40)))}"
+                  f"  {f.get('energy_ratio_6s') or 0:5.1f}× pustej sali (próg >1 os. {eng.t_multi:.1f}×)",
                   f"  zmiana kanału   {bar(logscale(f.get('dev_ratio'), 1, 200), bw, 'cyan', (logscale(E.T_PRESENCE_DEV, 1, 200),))}"
                   f"  {f.get('dev_ratio') or 0:5.0f}× szumu"]
         L += ["", f" {C['b']}Ostatnie zmiany flag{C['rst']}"]
@@ -262,6 +275,8 @@ def main():
     ap.add_argument("--delay", type=int, default=None, help="opóźnienie startu strumienia w esp_workshop [s] (domyślnie jego 10 s)")
     ap.add_argument("--calib-s", type=float, default=None, help="kalibracja pustej sali [s] (domyślnie 20, z --baseline 0)")
     ap.add_argument("--baseline", help="wczytaj zapisaną kalibrację zamiast kalibrować")
+    ap.add_argument("--walk-s", type=float, default=20.0,
+                    help="kalibracja z osobą po kalibracji pustej sali: tyle sekund chodzi jedna osoba (0 = bez niej)")
     ap.add_argument("--rx", action="append", default=[], metavar="RX1=PORT", help="port odbiornika dla esp_workshop")
     ap.add_argument("--no-identify", action="store_true", help="esp_workshop: nie rozpoznawaj płytek po MAC (bez resetu)")
     ap.add_argument("--udp-port", type=int, default=5001, help="port RX1 (RX2 = +1)")
@@ -281,7 +296,8 @@ def main():
     msgs = deque(maxlen=5)
     eng = E.Engine(state_path=os.path.join(ROOT, "state", "live_state.json"), log=msgs.append,
                    baseline_path=args.baseline, calib_s=calib,
-                   baseline_out=os.path.join(ROOT, "state", "baseline.json") if calib else None)
+                   baseline_out=os.path.join(ROOT, "state", "baseline.json") if calib else None,
+                   walk_s=args.walk_s if calib else 0.0)
     src = UdpSource(parse_ports(None, args.udp_port))      # nasłuch przed startem nadawcy
     printer = RT.Printer(quiet=True)
     panel = None
@@ -291,7 +307,7 @@ def main():
         panel = Panel(args.panel or 8000, closed_hours=[h for h in args.godziny_zamkniecia.split(",") if h],
                       open_browser=not args.bez_przegladarki, shows=shows_from_args(args))
         print(panel.describe(), flush=True)
-    dash = Dashboard(calib, report_path, panel)
+    dash = Dashboard(calib, report_path, panel, args.walk_s if calib else 0.0)
 
     if args.no_sender:
         class _Idle:
@@ -304,11 +320,16 @@ def main():
 
     stop = {"flag": False}
     sig.signal(sig.SIGINT, lambda *_: stop.update(flag=True))
-    next_hop, out, got = None, None, 0
+    next_hop, out, got, asked = None, None, 0, False
     try:
         for t, pkt, _ in src:
             if stop["flag"]:
                 break
+            if dash.started:                  # potwierdzenie kalibracji z osobą z terminala (Enter / 'p' + Enter)
+                if eng.walk_phase == "czekam" and not asked:
+                    asked = True
+                    RT.flush_keys()
+                RT.read_walk_key(eng)
             if not sender.alive() and not dash.started:
                 print("\n\033[31mesp_workshop zakończył działanie przed wysłaniem danych.\033[0m")
                 return 1

@@ -59,6 +59,7 @@ Zasady:
 | `POST /api/strefa?stan=1\|0\|auto` | strefa zamknięta / otwarta / według godzin |
 | `POST /api/bez_karty?stan=1\|0` | alarm przy wejściu bez karty |
 | `POST /api/potwierdz?blok=<blok>\|wszystkie` | potwierdzenie alarmów |
+| `POST /api/kalibracja?akcja=dalej\|pomin` | kalibracja z osobą: osoba kalibrująca jest w sali (start chodu) / pomiń (409, gdy kalibracja z osobą nie trwa) |
 | `GET /api/pokaz/podpowiedzi` | podpowiedzi ścieżek (sesje `esp_workshop/data`, pliki wideo) |
 | `POST /api/pokaz?cel=mapa\|sala&csi=…&wideo=…&start=…&calib=…` | wczytaj pokaz z nagrania (403, gdy pliki podano w komendzie startu) |
 | `POST /api/pokaz/stop\|pauza\|skok\|sync?cel=…` | koniec, pauza (`stan`), skok (`t`), synchronizacja wideo (`start`) |

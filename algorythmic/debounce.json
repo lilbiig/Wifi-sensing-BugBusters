@@ -1,10 +1,11 @@
 {
-  "opis": "Liczba kolejnych sekund (decyzji), przez które surowy wynik musi się utrzymać, żeby flaga się włączyła (on) albo wyłączyła (off). Dobrane na nagraniach z etykietami: N = najdłuższy chwilowy błąd + 1 (krótkie nagrania sesji 1305/1318/1341/sala1), skorygowane na długich nagraniach z osią czasu (1605, dlugie2): wiele_osob.off 2->10, wzmozony.on 2->4.",
+  "opis": "Liczba kolejnych sekund (decyzji), przez które surowy wynik musi się utrzymać, żeby flaga się włączyła (on) albo wyłączyła (off). Dobrane na nagraniach z etykietami: N = najdłuższy chwilowy błąd + 1 (krótkie nagrania sesji 1305/1318/1341/sala1), skorygowane na długich nagraniach z osią czasu (1605, dlugie2): wiele_osob.off 2->10, wzmozony.on 2->4, a po zmianie reguły wzmożonego ruchu na 2 z 3 cech wzmozony.on 4->3 (wszystkie prawdziwe epizody w dlugie2, 1605 i teście 4 m). wiele_osob_statycznie: osobne potwierdzanie cechy 'więcej niż 1 osoba bez ruchu' (zmiana profilu każdego łącza), zanim trafi do wiele_osob.",
   "debounce": {
     "obecnosc":   {"on": 2, "off": 6},
     "ruch":       {"on": 2, "off": 2},
     "wiele_osob": {"on": 3, "off": 10},
-    "wzmozony":   {"on": 4, "off": 2},
-    "anomalia":   {"on": 3, "off": 6}
+    "wzmozony":   {"on": 3, "off": 2},
+    "anomalia":   {"on": 3, "off": 6},
+    "wiele_osob_statycznie": {"on": 3, "off": 3}
   }
 }

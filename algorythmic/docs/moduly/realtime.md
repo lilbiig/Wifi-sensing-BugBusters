@@ -26,7 +26,9 @@ Wspólne dla trybów:
 |---|---|---|
 | `--calib-s N` | live 20, replay/report 0 (0 przy `--baseline`) | pierwsze N s od rozpoznania łączy to pusta sala |
 | `--baseline PLIK` | – | wczytaj kalibrację zamiast kalibrować |
-| `--save-baseline PLIK` | live: `state/baseline.json` | zapis wyniku kalibracji |
+| `--save-baseline PLIK` | live: `state/baseline.json` | zapis wyniku kalibracji (z progami z kalibracji z osobą) |
+| `--walk-s N` | live 20, replay/report 0 | kalibracja z osobą po kalibracji pustej sali: tyle sekund chodzi jedna osoba |
+| `--walk-start S` | zaraz po kalibracji | tylko replay/report: sekunda nagrania, w której osoba zaczyna chodzić (zamiast kliknięcia) |
 | `--state PLIK` | live: `state/live_state.json` | historia 5 min, przetrwa restart |
 | `--history S` | 300 | długość historii |
 | `--sta-mac MAC` | wykrywany | MAC nadajnika |
@@ -35,6 +37,10 @@ Wspólne dla trybów:
 | `--panel [PORT]` | – (8000) | panel alarmowy w przeglądarce (nie w `report`) |
 | `--bez-przegladarki`, `--godziny-zamkniecia` | – | opcje panelu |
 | `--mapa-csv/-wideo/-start/-pusta`, `--sala-…` | – | pokazy z nagrań w panelu (live, replay), patrz [pokaz.md](pokaz.md) |
+
+W `live` silnik po kalibracji pustej sali **czeka** na potwierdzenie osoby kalibrującej: Enter w terminalu
+(`'p'` + Enter pomija) albo przycisk w panelu. Przykład testu na nagraniu (pusta sala z lezaki5, potem jedna osoba):
+`realtime.py replay ../esp_workshop/data/lezaki5/pusty ../esp_workshop/data/pokaz --speed 0 --calib-s 55 --walk-s 20 --walk-start 62`.
 
 Tylko w `live`: `--udp-port` (port RX1, kolejne +1), `--udp-ports RX1=…,RX2=…`, `--udp-host` (`0.0.0.0` dla innego komputera).
 W `replay`: `--speed`. W `report`: `--out`.
@@ -59,7 +65,7 @@ Fragment prawdziwego raportu (`realtime.py report ../esp_workshop/data/dlugie2/0
 ```
 Raport flag CSI – ../esp_workshop/data/dlugie2/0/0_osoba1_01.csv
 Łącza: STA→RX1, STA→RX2, TX2→RX2 (główne STA→RX1)
-Potwierdzanie (kolejne sekundy włącz/wyłącz): obecnosc 2/6, ruch 2/2, wiele_osob 3/10, wzmozony 4/2, anomalia 3/6
+Potwierdzanie (kolejne sekundy włącz/wyłącz): obecnosc 2/6, ruch 2/2, wiele_osob 3/10, wzmozony 3/2, anomalia 3/6, wiele_osob_statycznie 3/3
 Flaga zmienia się, gdy surowy wynik utrzyma się przez tyle kolejnych sekund; do tego ok. 1–2 s opóźnienia detekcji ruchu.
 
 16:38:04  czas 00:00  podstawa: identyfikacja łączy

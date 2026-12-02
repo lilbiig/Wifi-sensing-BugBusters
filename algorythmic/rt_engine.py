@@ -10,6 +10,12 @@ PODSTAWA (odniesienie, względem którego liczone są wszystkie progi) pochodzi 
     najspokojniejsze rekordy z historii, które nie były oznaczone jako obecność. Podstawa uaktualnia się
     co sekundę, więc flagi oznaczają wtedy "zmianę względem poprzednich chwil";
   * "kalibracja" – pierwsze sekundy, gdy historii jest za mało na jakąkolwiek decyzję.
+KALIBRACJA Z OSOBĄ (opcjonalna, po kalibracji pustej sali): silnik czeka, aż osoba kalibrująca wejdzie do sali
+i potwierdzi (walk_continue – przycisk w panelu / Enter w terminalu), potem przez walk_s sekund ta osoba chodzi
+po sali. Z energii jej ruchu powstaje próg "więcej niż jedna osoba" (i proporcjonalnie próg energii wzmożonego
+ruchu), bo energia jednej osoby względem pustej sali zależy od ustawienia płytek (przy 4 m łączu ~2× większa
+niż przy 12 m) – stały próg dobrany na jednym ustawieniu nie pasuje do innego. Z tego samego chodu: typowa prędkość
+(do wzmożonego ruchu) i typowa zmiana profilu łączy wywołana przez jedną osobę (do "więcej niż 1 osoba" bez ruchu).
 Rekordy z obecnością nie wchodzą do podstawy, więc nieruchoma osoba nie "znika". Jeśli jednak kanał
 trwale się zmienił, a przez REANCHOR_S nie było żadnego ruchu, podstawa jest przestawiana
 (anomalia "zmiana otoczenia").
@@ -51,15 +57,25 @@ WIN_MOVE_S = 4.0
 WIN_MULTI_S = 6.0
 EVENT_HOLD_S = 5.0      # jak długo flaga wejścia jest widoczna po zdarzeniu
 REANCHOR_S = 180.0
-T_WZM_ENERGY = 10.0     # wzmożony ruch: energia Dopplera / podstawa (dobrane na nagraniach 1605 i dlugie2)
-T_WZM_SPEED = 1.8       # ... albo prędkość zmiany ścieżki p90 [m/s]
-T_WZM_REL = 2.5         # ... albo energia > 2.5 × typowy ruch z ostatnich 5 minut
+# wzmożony ruch = ktoś idzie i co najmniej WZM_VOTES z trzech cech (jedna cecha sama dawała dużo fałszywych alarmów):
+WZM_E_K = 1.5           #  1) energia (6 s) ≥ 1.5 × próg "więcej niż 1 osoba" (kilka osób idących spokojnie to jeszcze nie wzmożenie)
+WZM_V_MARGIN = 0.15     #  2) mediana prędkości zmiany ścieżki ≥ typowy chód 1 osoby + 0.15 m/s (1 przedział częstotliwości)
+T_WZM_REL = 2.0         #  3) energia (4 s) ≥ 2 × typowy ruch z ostatnich 5 minut
+WZM_VOTES = 2
+WALK_V50 = 0.70         # typowa mediana prędkości chodu 1 osoby [m/s], gdy nie było kalibracji z osobą (0.61–0.76 na nagraniach)
+T_WZM_ENERGY = WZM_E_K * T_MULTI_ENERGY   # próg energii wzmożonego ruchu bez kalibracji
+T_STATIC_K = 2.0        # więcej niż 1 osoba bez ruchu: zmiana profilu na NAJMNIEJ zaburzonym łączu ≥ 2 × mediana tej
+                        # wartości podczas chodu 1 osoby w kalibracji (1 osoba zaburza głównie łącze, przy którym jest)
 T_DOOR = 10.0           # zmiana skokowa kanału: > 10 × p99 podstawy
+WALK_Q, WALK_K = 90, 1.1  # kalibracja z osobą: próg wielu osób = 1.1 × p90 energii (6 s) chodu jednej osoby
+WALK_MIN_S = 8          # ... z co najmniej tylu sekund, w których osoba faktycznie szła (udział aktywnych ramek ≥ 0.30)
+T_MULTI_RANGE = (2.5, 40.0)   # dopuszczalny zakres progu z kalibracji
 VALID_IDX = {0: np.r_[38:64, 2:27], 1: np.r_[6:32, 33:59], 2: np.r_[6:32, 33:59]}
 # Potwierdzanie: stan flagi zmienia się dopiero, gdy surowy wynik utrzyma się przez N kolejnych decyzji (sekund).
 # Wartości (opis pochodzenia) są w debounce.json; poniżej zapas na wypadek braku pliku.
 DEBOUNCE = {"obecnosc": {"on": 2, "off": 6}, "ruch": {"on": 2, "off": 2},
-            "wiele_osob": {"on": 3, "off": 10}, "wzmozony": {"on": 4, "off": 2}, "anomalia": {"on": 3, "off": 6}}
+            "wiele_osob": {"on": 3, "off": 10}, "wzmozony": {"on": 3, "off": 2}, "anomalia": {"on": 3, "off": 6},
+            "wiele_osob_statycznie": {"on": 3, "off": 3}}
 ANOM_IMMEDIATE = ("skok_kanalu", "zmiana_otoczenia", "brak_pakietow")   # zdarzenia jednorazowe / już mierzone czasem
 _DEB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "debounce.json")
 if os.path.exists(_DEB_PATH):
@@ -70,9 +86,9 @@ if os.path.exists(_DEB_PATH):
         pass
 
 
-def detect_entry(timeline, t_bins, d_t, d_E, e_med, door_events):
+def detect_entry(timeline, t_bins, d_t, d_E, e_med, door_events, t_multi=T_MULTI_ENERGY):
     """Wejście = co najmniej ENTRY_QUIET_S ciszy, potem (opcjonalnie krótkie epizody) ruch trwający co najmniej
-    ENTRY_ACTIVE_S. Więcej niż jedna osoba, gdy energia ruchu po wejściu ≥ T_MULTI_ENERGY albo ≥ 2 skoki kanału."""
+    ENTRY_ACTIVE_S. Więcej niż jedna osoba, gdy energia ruchu po wejściu ≥ t_multi albo ≥ 2 skoki kanału."""
     v = np.asarray(timeline)
     act = v >= 0.5
     for i in range(1, len(act) - 1):
@@ -99,7 +115,7 @@ def detect_entry(timeline, t_bins, d_t, d_E, e_med, door_events):
             er = float(np.median(d_E[m]) / e_med)
             doors = [x for x in door_events if t0 <= x <= t1 + 0.5]
             entries.append({"t_start": round(float(t0), 2), "energy_after": round(er, 2), "door_events": doors,
-                            "multi": bool(er >= T_MULTI_ENERGY or len(doors) >= 2)})
+                            "multi": bool(er >= t_multi or len(doors) >= 2)})
     return entries
 
 
@@ -158,11 +174,17 @@ def _f(x, nd=3):
 
 class Engine:
     def __init__(self, sta_mac=None, state_path=None, hist_s=HIST_S, log=print, baseline_path=None,
-                 calib_s=0.0, baseline_out=None):
+                 calib_s=0.0, baseline_out=None, walk_s=0.0, walk_auto_s=None):
         self.sta_mac = sta_mac.upper() if sta_mac else None
         self.state_path, self.hist_s, self.log = state_path, hist_s, log
         self.baseline, self._baseline_raw = None, None
         self.calib_s, self.baseline_out, self.calib_end, self.calib_done = calib_s, baseline_out, None, False
+        # kalibracja z osobą: faza None -> "czekam" (na potwierdzenie) -> "osoba" (chodzi walk_s s) -> "gotowe"
+        # walk_auto_s: potwierdzenie automatyczne po tylu sekundach od pierwszej decyzji (nagrania, testy)
+        self.walk_s, self.walk_auto_s, self.walk_phase, self.walk_end = float(walk_s or 0), walk_auto_s, None, None
+        self.walk_samples, self._walk_cmd, self.t_first = [], None, None
+        self.t_multi, self.t_wzm_e, self.thresholds = T_MULTI_ENERGY, T_WZM_ENERGY, None
+        self.t_wzm_v, self.t_static = WALK_V50 + WZM_V_MARGIN, None    # t_static: tylko z kalibracji z osobą
         if baseline_path:
             with open(baseline_path) as fh:
                 self._baseline_raw = json.load(fh)
@@ -172,7 +194,8 @@ class Engine:
         self.history = deque()
         self.loaded = None
         self.last_ref = None
-        self.deb = {k: Debounce(v["on"], v["off"]) for k, v in DEBOUNCE.items() if k != "anomalia"}
+        self.deb = {k: Debounce(v["on"], v["off"]) for k, v in DEBOUNCE.items() if k not in ("anomalia", "wiele_osob_statycznie")}
+        self.deb_static = Debounce(DEBOUNCE["wiele_osob_statycznie"]["on"], DEBOUNCE["wiele_osob_statycznie"]["off"])
         self.anom_count, self.anom_active, self.anom_miss = Counter(), {}, {}
         self.present = False
         self.was_present = False
@@ -317,12 +340,71 @@ class Engine:
         ref["mode"] = "pusty pokój (kalibracja)"
         self.baseline = ref
         self.log(f"# wczytano kalibrację pustego pokoju ({ref.get('n')} s, {b.get('source', '?')})")
+        if b.get("progi"):
+            pr = b["progi"]
+            self.set_thresholds(pr["wiele_osob"], pr, pr.get("chod_v50"), pr.get("chod_dev_min"))
+            self.log("# wczytano progi z kalibracji z osobą: " + self.describe_thresholds())
 
     def save_baseline(self, path, ref, source=""):
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         with open(path, "w") as fh:
             json.dump({"primary": self.primary, "links": {l.name: l.mac for l in self.links.values()},
-                       "source": source, "ref": self._ref_json()}, fh)
+                       "source": source, "ref": self._ref_json(), "progi": self.thresholds}, fh)
+
+    # ------------------------------------------------------------ kalibracja z osobą
+    def walk_continue(self):
+        """Osoba kalibrująca jest w sali – zacznij część z chodzeniem (wołane z panelu / terminala, inny wątek)."""
+        self._walk_cmd = "dalej"
+
+    def walk_skip(self):
+        """Pomiń kalibrację z osobą (zostają progi domyślne)."""
+        self._walk_cmd = "pomin"
+
+    def set_thresholds(self, t_multi, info=None, walk_v50=None, walk_dev_min=None):
+        """Progi z chodu jednej osoby: t_multi (energia), walk_v50 (typowa prędkość), walk_dev_min (typowa zmiana
+        profilu najmniej zaburzonego łącza)."""
+        lo, hi = T_MULTI_RANGE
+        self.t_multi = float(min(hi, max(lo, t_multi)))
+        self.t_wzm_e = WZM_E_K * self.t_multi
+        self.t_wzm_v = (walk_v50 if walk_v50 else WALK_V50) + WZM_V_MARGIN
+        self.t_static = T_STATIC_K * walk_dev_min if walk_dev_min else None
+        keep = {k: v for k, v in (info or {}).items() if k in ("zrodlo", "chod_s", "chod_p50", "chod_p90")}
+        self.thresholds = {**keep, "wiele_osob": round(self.t_multi, 2), "wzmozony_energia": round(self.t_wzm_e, 2),
+                           "chod_v50": _f(walk_v50, 3), "wzmozony_predkosc": round(self.t_wzm_v, 3),
+                           "chod_dev_min": _f(walk_dev_min, 4), "wiele_osob_statycznie": _f(self.t_static, 4)}
+
+    def describe_thresholds(self):
+        return (f"więcej niż 1 osoba ≥ {self.t_multi:.1f}× energii pustej sali"
+                + (f" albo bez ruchu: zmiana profilu każdego łącza ≥ {self.t_static:.2f}× szumu" if self.t_static else "")
+                + f"; wzmożony ruch: 2 z 3 (energia ≥ {self.t_wzm_e:.1f}×, prędkość ≥ {self.t_wzm_v:.2f} m/s, "
+                  f"≥ {T_WZM_REL:g}× typowego ruchu)")
+
+    def _finish_walk(self, now):
+        self.walk_phase = "gotowe"
+        x = np.array([s[0] for s in self.walk_samples])
+        if len(x) < WALK_MIN_S:
+            self.log(f"! kalibracja z osobą nieudana: tylko {len(x)} s chodu (potrzeba {WALK_MIN_S}) – zostają progi domyślne")
+            return
+        p50, p90 = float(np.median(x)), float(np.percentile(x, WALK_Q))
+        v = [s[1] for s in self.walk_samples if s[1] is not None]
+        dm = [s[2] for s in self.walk_samples if s[2] is not None]
+        self.deb["obecnosc"].state = True        # osoba kalibrująca jest w sali – bez mignięcia "nikogo nie ma"
+        self.set_thresholds(WALK_K * p90, {"zrodlo": f"kalibracja z osobą {datetime.fromtimestamp(now):%Y-%m-%d %H:%M:%S}",
+                                           "chod_s": len(x), "chod_p50": round(p50, 2), "chod_p90": round(p90, 2)},
+                            float(np.median(v)) if len(v) >= WALK_MIN_S else None,
+                            float(np.median(dm)) if len(dm) >= WALK_MIN_S else None)
+        self.log(f"# kalibracja z osobą zakończona ({len(x)} s chodu, energia 1 osoby: mediana {p50:.1f}×, p90 {p90:.1f}×): "
+                 + self.describe_thresholds())
+        if self.baseline_out and os.path.exists(self.baseline_out):
+            try:
+                with open(self.baseline_out) as fh:
+                    b = json.load(fh)
+                b["progi"] = self.thresholds
+                with open(self.baseline_out, "w") as fh:
+                    json.dump(b, fh)
+                self.log(f"# progi zapisane razem z kalibracją: {self.baseline_out}")
+            except (OSError, ValueError) as e:
+                self.log(f"! nie udało się zapisać progów: {e}")
 
     def _ref_json(self):
         if self.last_ref is None:
@@ -448,6 +530,16 @@ class Engine:
         rec["foreign"] = (sum(x[1] for x in self.foreign) / len(self.foreign)) if self.foreign else 0.0
         return rec
 
+    def _dev2(self, rec, ref, name, now):
+        """Zmiana profilu łącza `name` (2 s) względem podstawy, w jednostkach szumu podstawy tego łącza."""
+        if name not in rec["links"] or name not in ref["links"]:
+            return None
+        prof = [rec["links"][name]["prof"]]
+        if self.history and name in self.history[-1]["links"] and now - self.history[-1]["t"] < 1.5 * HOP_S:
+            prof.append(self.history[-1]["links"][name]["prof"])
+        rl = ref["links"][name]
+        return float((1 - np.corrcoef(np.mean(prof, 0), rl["prof"])[0, 1]) / rl["dev_noise"])
+
     def _frames(self, rec, t0):
         E, F, T = [], [], []
         for r in list(self.history) + [rec]:
@@ -471,14 +563,38 @@ class Engine:
         while self.history and self.history[0]["t"] < now - self.hist_s:
             self.history.popleft()
         rec = self._record(now)
+        self.t_first = now if self.t_first is None else self.t_first
         if self.calib_s > 0 and not self.calib_done:
             if self.calib_end is None:
                 self.calib_end = now + self.calib_s
             if now < self.calib_end:                       # kalibracja: sala z założenia pusta
                 rec["state"] = "empty" if rec.get("ft") else None
                 out["mode"] = f"kalibracja pustej sali, zostało {self.calib_end - now:.0f} s"
+                out["kalibracja"] = {"etap": "pusta", "zostalo": round(self.calib_end - now, 1), "razem": self.calib_s}
                 return self._finish(out, rec)
             self._finish_calibration(now)
+            if self.walk_s > 0:
+                if self.baseline is None:
+                    self.log("! kalibracja z osobą pominięta (brak kalibracji pustej sali)")
+                else:
+                    self.walk_phase = "czekam"
+                    self.log("# kalibracja z osobą: wejdź do sali i potwierdź (przycisk w panelu albo Enter w terminalu)")
+        if self.walk_phase in ("czekam", "osoba"):
+            cmd, self._walk_cmd = self._walk_cmd, None
+            if cmd is None and self.walk_phase == "czekam" and self.walk_auto_s is not None \
+                    and now >= self.t_first + self.walk_auto_s:
+                cmd = "dalej"
+            if cmd == "pomin":
+                self.walk_phase = "gotowe"
+                self.log("# kalibracja z osobą pominięta przez operatora – progi domyślne")
+            elif cmd == "dalej" and self.walk_phase == "czekam":
+                self.walk_phase, self.walk_end, self.walk_samples = "osoba", now + self.walk_s, []
+                self.log(f"# kalibracja z osobą: chodź po całej sali przez {self.walk_s:.0f} s")
+        if self.walk_phase == "czekam":                    # stoimy, aż osoba kalibrująca potwierdzi
+            rec["state"] = "kalibracja_osoba"
+            out["mode"] = "kalibracja: czekam na osobę kalibrującą – wejdź do sali i potwierdź"
+            out["kalibracja"] = {"etap": "czekam"}
+            return self._finish(out, rec)
         ref = self.reference(now)
         if ref is None or self.primary not in rec["links"] or not rec.get("ft"):
             out["mode"] = "kalibracja"
@@ -502,15 +618,37 @@ class Engine:
         er4 = float(np.median(E4) / ref["E"]) if len(E4) else 0.0
         er6 = float(np.median(E6) / ref["E"]) if len(E6) else 0.0
         speed = float(np.percentile(F4[act4], 90) * LAMBDA) if act4.sum() >= 3 else None
+        speed50 = float(np.median(F4[act4]) * LAMBDA) if act4.sum() >= 3 else None
+        devs = [d for d in (self._dev2(rec, ref, n, now) for n in ref["links"]) if d is not None]
+        dev_min = min(devs) if len(devs) >= 2 else None      # najmniej zaburzone łącze
         rec["af"] = float((np.array(rec["E"]) > T_ACTIVE_E * ref["E"]).mean()) if rec["E"] else 0.0
 
         # surowe wyniki tej sekundy
         mov_hist = [r["er"] for r in self.history if r.get("state") == "moving" and r.get("er")]
         rel = er4 / np.median(mov_hist) if len(mov_hist) >= 20 else 0
+        if self.walk_phase == "osoba":                     # kalibracja z osobą: zbieraj energię chodu, bez decyzji
+            if af >= T_MOVING_ACTIVE:
+                self.walk_samples.append((er6, speed50, dev_min))
+            rec["state"], rec["er"] = "kalibracja_osoba", er4
+            if now < self.walk_end:
+                out["mode"] = f"kalibracja z osobą: chodź po całej sali, zostało {self.walk_end - now:.0f} s"
+                out["kalibracja"] = {"etap": "osoba", "zostalo": round(self.walk_end - now, 1), "razem": self.walk_s,
+                                     "chod_s": len(self.walk_samples)}
+                out["features"] = {"dev_ratio": _f(dev, 1), "active_fraction": _f(af, 2), "energy_ratio_4s": _f(er4, 2),
+                                   "energy_ratio_6s": _f(er6, 2), "path_speed_p90": _f(speed, 2),
+                                   "path_speed_p50": _f(speed50, 2), "dev_min_links": _f(dev_min, 2)}
+                return self._finish(out, rec)
+            self._finish_walk(now)
         raw = {"obecnosc": dev > T_PRESENCE_DEV or af >= T_PRESENCE_ACTIVE or er4 >= T_PRESENCE_ENERGY,
                "ruch": af >= T_MOVING_ACTIVE,
-               "wiele_osob": er6 >= T_MULTI_ENERGY}
-        raw["wzmozony"] = raw["ruch"] and (er6 >= T_WZM_ENERGY or (speed or 0) >= T_WZM_SPEED or rel >= T_WZM_REL)
+               "wiele_osob": er6 >= self.t_multi}
+        # więcej niż 1 osoba bez ruchu: wszystkie łącza wyraźnie zaburzone (tylko z kalibracji z osobą)
+        # (osobne potwierdzanie: pojedyncze sekundy nie mogą podtrzymywać flagi przez jej 10-sekundowe wygaszanie)
+        static_multi = self.deb_static.update(self.t_static is not None and dev_min is not None and not raw["ruch"]
+                                              and dev_min >= self.t_static)
+        raw["wiele_osob"] = raw["wiele_osob"] or static_multi
+        votes = int(er6 >= self.t_wzm_e) + int((speed50 or 0) >= self.t_wzm_v) + int(rel >= T_WZM_REL)
+        raw["wzmozony"] = raw["ruch"] and votes >= WZM_VOTES
         # potwierdzone stany (N kolejnych zgodnych sekund)
         st = {k: self.deb[k].update(v) for k, v in raw.items()}
         moving = st["ruch"]
@@ -532,7 +670,9 @@ class Engine:
         F.update(nikogo_nie_ma=not self.present, ktos_jest=self.present, ktos_idzie=moving,
                  wiecej_niz_jedna_osoba=multi, idzie_wiecej_niz_jedna=moving and multi, wzmozony_ruch=wzm)
         out["features"] = {"dev_ratio": _f(dev, 1), "active_fraction": _f(af, 2), "energy_ratio_4s": _f(er4, 2),
-                           "energy_ratio_6s": _f(er6, 2), "path_speed_p90": _f(speed, 2), "rel_to_typical_motion": _f(rel, 2)}
+                           "energy_ratio_6s": _f(er6, 2), "path_speed_p90": _f(speed, 2), "rel_to_typical_motion": _f(rel, 2),
+                           "path_speed_p50": _f(speed50, 2), "dev_min_links": _f(dev_min, 2), "wzm_votes": votes,
+                           "multi_static": bool(static_multi)}
         for name, rl in ref["links"].items():                      # cechy wszystkich łączy (diagnostyka)
             if name in rec["links"]:
                 cur = rec["links"][name]
@@ -588,7 +728,7 @@ class Engine:
         for b in bins:
             m = (T >= b) & (T < b + BIN_S)
             tl.append(float(act[m].mean()) if m.any() else 0.0)
-        found = detect_entry(tl, bins, T, E, ref["E"], self.doors)
+        found = detect_entry(tl, bins, T, E, ref["E"], self.doors, self.t_multi)
         for e in found:
             prev = next((x for x in self.entries if abs(x["t_start"] - e["t_start"]) <= 1.0), None)
             before = [r for r in self.history if e["t_start"] - 5 <= r["t"] < e["t_start"] - 0.5]

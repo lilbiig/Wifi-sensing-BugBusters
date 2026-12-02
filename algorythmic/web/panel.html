@@ -76,6 +76,9 @@ aside{display:flex;flex-direction:column;gap:14px}
 .track b{position:absolute;top:-2px;bottom:-2px;width:2px;background:#fff7}
 .meter .v{text-align:right;font-variant-numeric:tabular-nums;color:var(--mute)}
 .calib{display:none}.calib.on{display:block}.calib .track i{background:var(--warn)}
+.calband{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:12px 20px;background:#2b2108;border-bottom:2px solid var(--warn);color:#ffe2a8}
+.calband b{color:var(--warn)}.calband p{margin:0;flex:1 1 320px}
+.calband button.go{background:var(--warn);border-color:var(--warn);color:#111;font-size:15px}
 .controls{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .controls .wide{grid-column:span 2}
 .log{list-style:none;margin:0;padding:0;max-height:260px;overflow:auto;font-size:13.5px}
@@ -132,6 +135,11 @@ button.rec{background:var(--alarm);border-color:var(--alarm);color:#fff}
   <span class="summary" id="summary"></span>
   <span class="links" id="links"></span>
 </header>
+<div class="calband" id="calband" hidden>
+  <p id="caltxt"></p>
+  <button class="go" id="calgo" onclick="post('/api/kalibracja?akcja=dalej')">Jestem w sali – kontynuuj kalibrację</button>
+  <button id="calskip" onclick="if(confirm('Pominąć kalibrację z osobą? Zostaną progi domyślne.'))post('/api/kalibracja?akcja=pomin')">Pomiń</button>
+</div>
 <main>
   <section class="tiles" id="tiles"></section>
   <aside>
@@ -313,7 +321,7 @@ const FLAGHTML=s=>FLAGS.map(([k,n,c])=>`<span class="flag ${s.flagi&&s.flagi[k]?
 function metersHtml(s){
   const c=s.cechy||{},pr=s.progi||{};
   return meter("ruch",c.ruch,1,[pr.obecnosc_ruch,pr.ruch],(100*(c.ruch||0)).toFixed(0)+"%")+
-    meter("energia ruchu",lg(c.energia),lg(30),[lg(pr.wiele_osob),lg(pr.wzmozony)],(c.energia||0).toFixed(1)+"×")+
+    meter("energia ruchu",lg(c.energia),lg(50),[lg(pr.wiele_osob),lg(pr.wzmozony)],(c.energia||0).toFixed(1)+"×")+
     meter("zmiana kanału",lg(c.zmiana_kanalu),lg(300),[lg(pr.zmiana_kanalu)],(c.zmiana_kanalu||0).toFixed(0)+"×");
 }
 function render(s){
@@ -331,7 +339,15 @@ function render(s){
   $("showbtn").classList.toggle("on",!!K.aktywny);
   zStatus();
   const calib=s.kalibracja;$("calib").classList.toggle("on",!!calib);
-  if(calib){$("calibbar").style.width=(100*(1-calib.zostalo/calib.razem))+"%";$("calibtxt").textContent=calib.zostalo.toFixed(0)+" s"}
+  if(calib){const r=calib.razem||1,z=calib.zostalo==null?r:calib.zostalo;
+    $("calibbar").style.width=(calib.etap==="czekam"?0:100*(1-z/r))+"%";
+    $("calibtxt").textContent=calib.etap==="czekam"?"czekam":z.toFixed(0)+" s"}
+  const band=calib&&(calib.etap==="czekam"||calib.etap==="osoba");$("calband").hidden=!band;
+  if(band){const ws=(calib.osoba_s||20).toFixed(0);
+    $("caltxt").innerHTML=calib.etap==="czekam"
+      ?`<b>Kalibracja z osobą.</b> Pusta sala skalibrowana. Wejdź do sali (tylko jedna osoba) i kliknij „Jestem w sali”, potem chodź normalnie po całej sali przez ${ws} s. Detekcja czeka na potwierdzenie.`
+      :`<b>Kalibracja z osobą: chodź normalnie po całej sali.</b> Zostało ${(calib.zostalo||0).toFixed(0)} s · sekund chodu: ${calib.chod_s||0}.`;
+    $("calgo").hidden=calib.etap!=="czekam"}
   $("links").innerHTML=Object.entries(s.lacza||{}).map(([k,v])=>`${esc(k)} <b>${v}</b>/s`).join(" &nbsp; ");
   $("flags").innerHTML=FLAGHTML(s);
   $("meters").innerHTML=metersHtml(s);

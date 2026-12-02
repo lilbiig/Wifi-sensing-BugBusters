@@ -66,7 +66,8 @@ Co sekundę, dla łącza głównego (`Engine._record`):
 *Wykres 2. Nagranie dlugie2. U góry spektrogram: w ciszy (pusta sala na początku, siedzenie i leżenie ~84–110 s) widmo jest puste, przy chodzeniu energia
 wypełnia pasmo 1–8 Hz. W środku energia każdej ramki względem pustej sali: w pustej sali ~1×, przy ruchu 10–100×.
 Ramkę uznajemy za **aktywną**, gdy przekracza 4×. Na dole prędkość f85·λ: zwykłe chodzenie daje 0,5–1,5 m/s, a w okresach
-wzmożonego ruchu (pomarańczowe tło) pojawiają się wartości bliskie i powyżej 1,8 m/s.*
+wzmożonego ruchu (pomarańczowe tło) więcej ramek ma wyższe wartości. Silnik używa mediany z 4 s (przerywana linia: próg
+bez kalibracji z osobą). Pojedyncze ramki zwykłego chodu też dochodzą do 1,5 m/s, więc prędkość jest tylko jedną z trzech cech.*
 
 Z ramek liczymy cechy decyzji (`Engine.step`):
 
@@ -133,8 +134,11 @@ Surowe wyniki w każdej sekundzie:
 ```
 obecność   = dev > 6  lub  af ≥ 0,15  lub  er4 ≥ 1,6
 ruch       = af ≥ 0,30
-wiele_osób = er6 ≥ 5,2
-wzmożony   = ruch  i  (er6 ≥ 10  lub  prędkość p90 ≥ 1,8 m/s  lub  rel ≥ 2,5)
+wiele_osób = er6 ≥ T_multi                  (domyślnie 5,2; z kalibracji z osobą: 1,1 × p90 energii chodu jednej osoby)
+             lub  bez_ruchu*                (nie ruch i dev_min ≥ 2 × mediana dev_min z chodu w kalibracji; tylko po kalibracji)
+wzmożony   = ruch  i  co najmniej 2 z 3:  er6 ≥ 1,5 × T_multi
+                                          prędkość (mediana z 4 s) ≥ prędkość chodu z kalibracji + 0,15 m/s  (bez kalibracji 0,85)
+                                          rel ≥ 2
 ```
 
 Flagi po potwierdzaniu (punkt 7):
@@ -158,6 +162,53 @@ Jak dobrano progi:
 - `T_MULTI_ENERGY = 5,2` i `T_WZM_*`: dobrane na nagraniach krótkich z etykietami i sprawdzone krzyżowo na dwóch długich
   nagraniach (dobór na jednym, test na drugim).
 
+- **Kalibracja z osobą.** Energia jednej idącej osoby względem pustej sali zależy od ustawienia płytek. Przy łączu
+  12–13 m (dlugie2, 1605) mediana wynosi ~5×. Przy łączu ~4 m wynosi ~7× (więcej osób: ~15×), a w sali `lezaki` (5 × 4 m) ~14×.
+  Krótkie łącze daje silniejszy sygnał, więc szum pustej sali jest niższy, a każda osoba jest blisko linii nadajnik–odbiornik.
+  Stały próg 5,2 dobrany przy 12 m zaznaczał więc przy 4 m „więcej niż 1 osoba” w ~¾ sekund chodu jednej osoby.
+  Dlatego po kalibracji pustej sali silnik czeka na osobę kalibrującą, która przez 20 s chodzi po sali, i ustawia
+  `T_multi = 1,1 × p90` jej energii. Regułę sprawdziłem, symulując 20-sekundowe kalibracje na fragmentach z jedną idącą
+  osobą. Trafność (średnia z czułości i swoistości) w sekundach z ruchem:
+
+  | nagranie | próg stały 5,2 | próg z kalibracji |
+  |---|---|---|
+  | łącze ~4 m (historia z testu na żywo) | 59% | 82% |
+  | dlugie2 (12 m) | 68% | 77% |
+  | 1605 (12 m) | 56% | 58% |
+
+  Na nagraniu `pokaz` (jedna osoba, sala `lezaki`) fałszywe „więcej niż 1 osoba” spadło z 36/36 do 0/36 sekund po
+  kalibracji, a fałszywy „wzmożony ruch” z 8 do 0.
+
+- **Więcej niż 1 osoba bez ruchu.** Energia Dopplera nie widzi stojących ludzi, więc gdy wszyscy się zatrzymają,
+  sama energia mówi „jedna osoba albo nikt nie idzie”. Z cech statycznych najspójniej działa **zmiana profilu na najmniej
+  zaburzonym łączu** (`dev_min_links`): jedna nieruchoma osoba zaburza głównie łącze, przy którym jest, a kilka osób
+  rozproszonych po sali zaburza wszystkie łącza. AUC dla 1 osoby i kilku osób bez ruchu (1 = idealny podział, 0,5 = losowy):
+
+  | cecha | dlugie2 (12 m) | 1605 (12 m) | ~4 m |
+  |---|---|---|---|
+  | zmiana profilu najmniej zaburzonego łącza | 0,84 | 0,92 | 0,77 |
+  | zmiana profilu łącza głównego | 0,61 | 0,60 | 0,74 |
+  | drobne drgania w sekundzie (`mi`), energia resztkowa | 0,93–1,00 | 0,33–0,70 | 0,00–0,11 |
+
+  Drobne drgania i energia działają niespójnie: przy 4 m odwrotnie, bo 4 osoby stały w bezruchu. Skala `dev_min_links`
+  zależy od ustawienia (mediana dla jednej osoby: 0,1–15), dlatego próg pochodzi z kalibracji z osobą:
+  2 × mediana `dev_min_links` podczas jej chodu. Bez kalibracji z osobą ta cecha jest wyłączona. Cecha ma własne
+  potwierdzanie (3 s), zanim trafi do flagi. Trafność „więcej niż 1 osoba” w sekundach bez ruchu: 1605 50% → 84%,
+  ~4 m 72% → 85% (symulacja na historii z testu na żywo), dlugie2 bez zmiany (tylko 8 + 8 takich sekund). Ograniczenie: przy
+  dwóch łączach jedna osoba stojąca między nimi też zaburza oba, więc to „prawdopodobnie więcej niż 1”, a nie liczenie.
+- **Wzmożony ruch: 2 z 3 cech.** Dawniej wystarczała jedna cecha (energia ≥ 10× **albo** prędkość p90 ≥ 1,8 m/s **albo**
+  rel ≥ 2,5). Energia rośnie jednak z liczbą osób, więc kilka osób idących spokojnie dawało alarm. Teraz alarm wymaga
+  zgody dwóch z trzech cech: energii ≥ 1,5 × próg „więcej niż 1”, mediany prędkości ≥ chód z kalibracji + 0,15 m/s
+  i energii ≥ 2× typowego ruchu z 5 min. Na tych samych danych (dlugie2 i 1605 przez silnik, ~4 m w symulacji):
+
+  | | prawdziwe epizody wykryte | fałszywe epizody | fałszywe sekundy |
+  |---|---|---|---|
+  | stara reguła | 4 z 4 | 10 (dlugie2 4, 1605 2, 4 m 4) | 74 |
+  | 2 z 3, potwierdzanie 3 s | 4 z 4 | 2 (dlugie2 2) | 18 |
+
+  Cena: alarm trwa krócej niż cały epizod (część sekund epizodu nie ma alarmu). Bez kalibracji z osobą reguła „2 z 3”
+  nie jest lepsza od starej, bo prędkość i energia jednej osoby nie są znane.
+
 Rozkłady cech i progi pokazuje [walidacja.md](walidacja.md).
 
 ![Cechy w czasie](img/04_cechy_dlugie2.png)
@@ -165,8 +216,8 @@ Rozkłady cech i progi pokazuje [walidacja.md](walidacja.md).
 *Wykres 4. Cztery cechy decyzji przez całe nagranie dlugie2 (czas danych; oś operatora przesunięta o 14 s). Kreskowane tło
 oznacza przedziały, dla których operator nie podał danego stanu. Zmiana profilu (u góry) jest poniżej progu prawie wyłącznie
 w pustej sali na początku. Udział ramek aktywnych opada do zera, gdy jedna osoba siedzi i leży (~84–94 s, ~102–110 s). Energia z 6 s przekracza 5,2× w okresach z 2–3 osobami.
-Wskaźnik wzmożenia przekracza 1 w obu epizodach wzmożonego ruchu (~128–148 s, ~176–190 s), ale też w kilku krótkich
-chwilach poza nimi.*
+Na dole liczba zgodnych cech wzmożenia (bez kalibracji z osobą): 2–3 w obu epizodach wzmożonego ruchu (~128–148 s,
+w drugim ~176–190 s dopiero od ~183 s), ale też w kilku chwilach energicznego ruchu kilku osób poza nimi.*
 
 ## 7. Potwierdzanie (debounce)
 
@@ -179,11 +230,13 @@ Wartości są w [`debounce.json`](../debounce.json):
 | obecność | 2 s | 6 s | nieruchoma osoba daje krótkie przerwy w obecności; wyłączenie musi być ostrożne |
 | ruch | 2 s | 2 s | ruch ma wyraźny sygnał |
 | więcej osób | 3 s | 10 s | energia kilku osób faluje (ktoś przystaje); 10 s usuwa migotanie |
-| wzmożony ruch | 4 s | 2 s | włączenie ostrożne, bo krótki zryw to jeszcze nie bieg |
+| wzmożony ruch | 3 s | 2 s | włączenie ostrożne, bo krótki zryw to jeszcze nie bieg |
+| więcej osób bez ruchu (cecha) | 3 s | 3 s | osobno, zanim trafi do „więcej osób”: pojedyncze sekundy nie mogą podtrzymywać 10-sekundowego wygaszania |
 | anomalia | 3 s | 6 s | poza zdarzeniami jednorazowymi (skok kanału, zmiana otoczenia, brak pakietów), które działają od razu |
 
 Reguła doboru: N = najdłuższy chwilowy błąd w krótkich nagraniach z etykietami + 1. Następnie korekta na długich nagraniach
-z osią czasu: `wiele_osob.off` z 2 na 10 i `wzmozony.on` z 2 na 4.
+z osią czasu: `wiele_osob.off` z 2 na 10 i `wzmozony.on` z 2 na 4, a po zmianie reguły wzmożonego ruchu na „2 z 3”
+z 4 na 3 (krótsze, zgodne zrywy muszą wystarczyć, bo zgoda dwóch cech jest rzadsza niż jednej).
 
 ![Potwierdzanie](img/07_potwierdzanie.png)
 

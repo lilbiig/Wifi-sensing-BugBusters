@@ -19,17 +19,21 @@ Dane na żywo pochodzą ze strumienia UDP z `esp_workshop` (`./esp.sh stream`, o
 Najprościej uruchomić wszystko jednym poleceniem:
 
 ```bash
-.venv/bin/python scan.py                                  # odliczanie esp_workshop 10 s, kalibracja 20 s
+.venv/bin/python scan.py                                  # odliczanie esp_workshop 10 s, kalibracja 20 s + osoba 20 s
 .venv/bin/python scan.py --delay 5 --calib-s 30           # inne opóźnienie startu i dłuższa kalibracja
 .venv/bin/python scan.py --rx RX1=/dev/ttyUSB0 --rx RX2=/dev/ttyUSB1   # porty odbiorników podane ręcznie
 .venv/bin/python scan.py --baseline state/baseline.json   # bez ponownej kalibracji (ta sama sesja)
+.venv/bin/python scan.py --walk-s 0                       # bez kalibracji z osobą (progi domyślne)
 ```
 
 1. `scan.py` uruchamia nadawcę `esp_workshop`. Gdy esp_workshop nie ma własnego `.venv`, ten sam
    `tools/csi_record.py --stream` startuje bezpośrednio. Jego komunikaty, ewentualne pytanie o porty
    i **odliczanie** (domyślnie 10 s, `--delay` zmienia) widać w terminalu. To czas na opuszczenie sali.
 2. Po odliczaniu ekran przełącza się na podgląd: rozpoznanie łączy, **kalibracja pustej sali** (pasek postępu,
-   `--calib-s`), potem flagi z czasem trwania, paski ruchu, energii i zmiany kanału, ostatnie zmiany flag,
+   `--calib-s`), potem **kalibracja z osobą**. Program zatrzymuje się, aż osoba kalibrująca wejdzie do sali i naciśnie
+   Enter (albo „Jestem w sali – kontynuuj kalibrację” w panelu). Potem ta jedna osoba chodzi normalnie po całej sali przez
+   `--walk-s` s (domyślnie 20). Z energii jej ruchu ustawiają się progi „więcej niż 1 osoba” i „wzmożony ruch”, bo
+   energia jednej osoby zależy od ustawienia płytek (krótkie łącze daje kilka razy więcej niż 12 m). Dalej są flagi z czasem trwania, paski ruchu, energii i zmiany kanału, ostatnie zmiany flag,
    zdarzenia, anomalie i status nadawcy.
 3. Ctrl+C kończy. Nadawca się zamyka, a zapisują się: historia (`state/live_state.json`), kalibracja
    (`state/baseline.json`), raport zmian flag (`output/scan_<data>_raport.txt`) i log nadawcy (`state/esp_stream.log`).
@@ -143,16 +147,16 @@ Obsługiwane są formaty CSV z `esp.sh record` (stary i nowy) oraz `esp.sh captu
 |---|---|
 | ktoś jest / nikogo nie ma | statyczny profil kanału zmieniony > 6× szumu albo ruch (energia ≥ 1.6×, aktywne ramki ≥ 15%) |
 | ktoś idzie | ≥ 30% ramek Dopplera aktywnych w ostatnich 4 s |
-| więcej niż jedna osoba | mediana energii ruchu z 6 s ≥ 5.2× (jedna chodząca osoba daje 2–5×) |
+| więcej niż jedna osoba | mediana energii ruchu z 6 s ≥ 5.2× (po kalibracji z osobą: 1.1 × p90 energii jej chodu); **bez ruchu** (tylko po kalibracji z osobą): zmiana profilu na każdym łączu ≥ 2 × typowa zmiana przy chodzie jednej osoby przez ≥ 3 s |
 | idzie więcej niż jedna osoba | obie powyższe |
-| wzmożony ruch | ktoś idzie i: energia ≥ 10× albo prędkość zmiany ścieżki ≥ 1.8 m/s albo ≥ 2.5× typowego ruchu z ostatnich 5 min |
+| wzmożony ruch | ktoś idzie i co najmniej **2 z 3**: energia ≥ 1.5 × próg „więcej niż 1”, mediana prędkości zmiany ścieżki ≥ chód 1 osoby + 0.15 m/s (bez kalibracji 0.85 m/s), energia ≥ 2× typowego ruchu z ostatnich 5 min |
 | zdarzenie: weszła jedna osoba / weszło więcej | do **pustej** sali: ≥ 1.5 s ciszy, potem ≥ 3 s ruchu |
 | zdarzenie: wszyscy wyszli | obecność zgasła w ciągu 20 s od ostatniego ruchu |
 | zdarzenie: ruch po bezruchu | inne przejście z bezruchu w ruch (wstanie, wejście albo wyjście przy osobach w sali) |
 | anomalie | spadek lub brak pakietów, RSSI ±3 dB, obcy nadawcy, skok kanału bez ruchu (drzwi?), duża trwała zmiana kanału, ruch widoczny tylko na drugim łączu, zmiana otoczenia |
 
 **Potwierdzanie.** Flaga zmienia się dopiero wtedy, gdy surowy wynik utrzyma się przez N kolejnych sekund
-(`debounce.json`): obecność 2/6 (włącz/wyłącz), ruch 2/2, więcej osób 3/10, wzmożony ruch 4/2, anomalie 3/6.
+(`debounce.json`): obecność 2/6 (włącz/wyłącz), ruch 2/2, więcej osób 3/10, wzmożony ruch 3/2, anomalie 3/6, cecha „więcej niż 1 bez ruchu” 3/3.
 Do tego dochodzi ok. 1–2 s opóźnienia samej detekcji ruchu.
 
 ## Podstawa (punkt odniesienia)
@@ -177,11 +181,12 @@ z trafnych sekund przy włączonej i wyłączonej flagi:
 | ktoś jest | 100% | 50% |
 | ktoś idzie | 100% | 100% |
 | więcej niż jedna osoba | 81% | 75% |
-| wzmożony ruch | 95% | 96% |
+| wzmożony ruch | 83% | 98% |
 
 * Przy osobach w sali **kierunku (wejście czy wyjście) nie da się ustalić z 2 łączy**. Dlatego takie zdarzenie
   ma nazwę „ruch po bezruchu”.
-* **Liczba osób opiera się na ruchu.** Dwie spokojne osoby wyglądają jak jedna.
+* **Liczba osób opiera się głównie na ruchu.** Bez ruchu (tylko po kalibracji z osobą) pomaga zmiana profilu na każdym
+  łączu, ale przy dwóch łączach to „prawdopodobnie więcej niż 1”, a nie liczenie: jedna osoba między łączami zaburza oba.
 * **Bez kalibracji na pustej sali obecność bywa błędna przez całą sesję.**
 
 ## Pliki

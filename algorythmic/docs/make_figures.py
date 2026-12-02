@@ -313,8 +313,9 @@ def fig_doppler(L):
     ax[1].set_title("Energia ruchu w ramce względem pustej sali")
     sp = np.where(E_ / refE > E.T_ACTIVE_E, f85 * E.LAMBDA, np.nan)
     ax[2].plot(ft, sp, ".", ms=2.5, color=C2)
-    ax[2].axhline(E.T_WZM_SPEED, color=INK2, lw=1, ls="--")
-    ax[2].text(ft[-1], E.T_WZM_SPEED + 0.15, f"wzmożony: p90 ≥ {E.T_WZM_SPEED} m/s", ha="right", fontsize=8, color=INK, bbox=dict(facecolor=SURF, edgecolor="none", alpha=0.85, pad=1.5))
+    vthr = E.WALK_V50 + E.WZM_V_MARGIN
+    ax[2].axhline(vthr, color=INK2, lw=1, ls="--")
+    ax[2].text(ft[-1], vthr + 0.15, f"cecha wzmożenia: mediana z 4 s ≥ {vthr:.2f} m/s (bez kalibracji z osobą)", ha="right", fontsize=8, color=INK, bbox=dict(facecolor=SURF, edgecolor="none", alpha=0.85, pad=1.5))
     ax[2].set_ylabel("m/s"); ax[2].set_ylim(0, 4)
     ax[2].set_title("Prędkość zmiany długości ścieżki f85·λ (tylko ramki aktywne)")
     ax[2].set_xlabel("czas od początku nagrania [s]")
@@ -404,7 +405,7 @@ def fig_features(L, name, fname):
     rows = [("dev_ratio", "zmiana profilu / szum", E.T_PRESENCE_DEV, ("osoby", lambda v: v > 0), "ktoś jest (statycznie)", True),
             ("active_fraction", "udział ramek aktywnych (4 s)", E.T_MOVING_ACTIVE, ("ruch", lambda v: v == 1), "ktoś idzie", False),
             ("energy_ratio_6s", "mediana energii / podstawa (6 s)", E.T_MULTI_ENERGY, ("osoby", lambda v: v > 1), "więcej niż jedna osoba", True),
-            ("_wzm", "max(E/10, v/1,8, rel/2,5)", 1.0, ("wzm", lambda v: v == 1), "wzmożony ruch (gdy ktoś idzie)", True)]
+            ("wzm_votes", "liczba cech wzmożenia (0–3)", 2, ("wzm", lambda v: v == 1), "wzmożony ruch (gdy ktoś idzie): 2 z 3 cech", False)]
     fig, axes = plt.subplots(len(rows), 1, figsize=(10, 9), sharex=True)
     for ax, (k, lab, thr, tk, fl, logy) in zip(axes, rows):
         shade_truth(ax, gt, off, tk, t_max=t[-1])
@@ -412,22 +413,19 @@ def fig_features(L, name, fname):
         for sg in gt["segments"]:
             if sg[idx] is None:
                 ax.axvspan(sg[0] + off, min(sg[1] + off, t[-1]), facecolor="none", hatch="////", edgecolor="#dddddd", lw=0, zorder=0)
-        if k == "_wzm":
-            v = np.array([max((x["features"]["energy_ratio_6s"] or 0) / E.T_WZM_ENERGY, (x["features"]["path_speed_p90"] or 0) / E.T_WZM_SPEED,
-                              (x["features"]["rel_to_typical_motion"] or 0) / E.T_WZM_REL) if x["flags"]["ktos_idzie"] else np.nan for x in o])
-        else:
-            v = feat(o, k)
+        v = feat(o, k)
+        if k == "wzm_votes":
+            v = np.where([x["flags"]["ktos_idzie"] for x in o], v, np.nan)
         if logy:
             ax.set_yscale("log")
             v = np.maximum(v, 0.05)
-        ax.plot(t, v, color=C1, lw=1.2)
+        ax.plot(t, v, color=C1, lw=1.2, drawstyle="steps-post" if k == "wzm_votes" else "default")
+        if k == "wzm_votes":
+            ax.set_ylim(-0.2, 3.3); ax.set_yticks([0, 1, 2, 3])
         if logy:
             from matplotlib.ticker import FuncFormatter, NullFormatter
             ax.yaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:g}"))
             ax.yaxis.set_minor_formatter(NullFormatter())
-            if k == "_wzm":
-                from matplotlib.ticker import FixedLocator
-                ax.yaxis.set_major_locator(FixedLocator([0.3, 0.5, 1, 2, 3]))
         ax.axhline(thr, color=C8, lw=1, ls="--")
         ax.text(t[-1], thr, f" próg {thr:g}", va="center", fontsize=8, color=INK2)
         ax.set_ylabel(lab, fontsize=8.5)
@@ -493,8 +491,8 @@ def fig_distributions(L):
               "udział ramek aktywnych", ("bez ruchu", "chodzi")),
              ("więcej niż 1 osoba (gdy ktoś idzie)", ["dlugie2", "1605"], "energy_ratio_6s", 2, lambda v: v > 1, E.T_MULTI_ENERGY, True,
               "mediana energii / podstawa", ("1 osoba", "2–3 osoby")),
-             ("wzmożony ruch (gdy ktoś idzie)", ["dlugie2", "1605"], "_wzm", 4, lambda v: v == 1, 1.0, True,
-              "max(E/10, v/1.8, rel/2.5)", ("zwykły ruch", "wzmożony"))]
+             ("wzmożony ruch (gdy ktoś idzie)", ["dlugie2", "1605"], "wzm_votes", 4, lambda v: v == 1, 1.5, False,
+              "liczba cech wzmożenia (próg: 2 z 3)", ("zwykły ruch", "wzmożony"))]
     fig, axes = plt.subplots(1, 4, figsize=(12.5, 3.6))
     stats = {}
     for ax, (title, names, key, idx, fn, thr, logx, xl, cls) in zip(axes, specs):
@@ -506,30 +504,24 @@ def fig_distributions(L):
                 if tr is None or tr[idx - 2] is None:
                     continue
                 f = o["features"]
-                if key in ("energy_ratio_6s", "_wzm") and not o["flags"]["ktos_idzie"]:
+                if key in ("energy_ratio_6s", "wzm_votes") and not o["flags"]["ktos_idzie"]:
                     continue
-                if key == "_wzm":
-                    v = max((f["energy_ratio_6s"] or 0) / E.T_WZM_ENERGY, (f["path_speed_p90"] or 0) / E.T_WZM_SPEED,
-                            (f["rel_to_typical_motion"] or 0) / E.T_WZM_REL)
-                else:
-                    v = f[key]
+                v = f[key]
                 if v is None:
                     continue
                 (pos if fn(tr[idx - 2]) else neg).append(max(v, 0.02) if logx else v)
         neg, pos = np.array(neg), np.array(pos)
         allv = np.concatenate([neg, pos])
-        bins = np.logspace(np.log10(max(allv.min(), 0.02)), np.log10(allv.max() * 1.05), 30) if logx else np.linspace(0, 1, 26)
+        bins = (np.logspace(np.log10(max(allv.min(), 0.02)), np.log10(allv.max() * 1.05), 30) if logx
+                else np.arange(-0.5, 4) if key == "wzm_votes" else np.linspace(0, 1, 26))
         ax.hist(neg, bins=bins, color=C1, alpha=0.55, label=f"{cls[0]} (n={len(neg)})")
         ax.hist(pos, bins=bins, color=C2, alpha=0.55, label=f"{cls[1]} (n={len(pos)})")
         if logx:
             ax.set_xscale("log")
         ax.axvline(thr, color=INK, ls="--", lw=1.2)
         ax.text(thr, ax.get_ylim()[1] * 0.97, f" próg {thr:g}", fontsize=8, va="top", color=INK2)
-        if key == "_wzm":
-            from matplotlib.ticker import FixedLocator, NullLocator, FuncFormatter
-            ax.xaxis.set_major_locator(FixedLocator([0.2, 0.5, 1, 2]))
-            ax.xaxis.set_minor_locator(NullLocator())
-            ax.xaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:g}"))
+        if key == "wzm_votes":
+            ax.set_xticks([0, 1, 2, 3])
         ax.set_title(title, fontsize=9.5); ax.set_xlabel(xl)
         ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.2), fontsize=7.5, ncol=1)
         stats[title] = {"ponizej_progu_neg": float((neg < thr).mean()) if len(neg) else None,

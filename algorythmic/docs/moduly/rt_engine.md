@@ -30,7 +30,8 @@ daje te same wyniki co odtwarzanie w czasie rzeczywistym.
 ## Klasa `Engine`
 
 ```python
-Engine(sta_mac=None, state_path=None, hist_s=300.0, log=print, baseline_path=None, calib_s=0.0, baseline_out=None)
+Engine(sta_mac=None, state_path=None, hist_s=300.0, log=print, baseline_path=None, calib_s=0.0, baseline_out=None,
+       walk_s=0.0, walk_auto_s=None)
 ```
 
 | parametr | znaczenie |
@@ -42,6 +43,8 @@ Engine(sta_mac=None, state_path=None, hist_s=300.0, log=print, baseline_path=Non
 | `baseline_path` | wczytaj zapisaną kalibrację pustej sali zamiast kalibrować |
 | `calib_s` | ile sekund od rozpoznania łączy sala jest pusta (kalibracja); 0 = bez kalibracji |
 | `baseline_out` | gdzie zapisać wynik kalibracji |
+| `walk_s` | kalibracja z osobą po kalibracji pustej sali: tyle sekund chodzi jedna osoba; 0 = bez niej |
+| `walk_auto_s` | potwierdzenie automatyczne po tylu sekundach od pierwszej decyzji (nagrania, testy); `None` = czekaj na `walk_continue()` |
 
 ### Metody publiczne
 
@@ -51,11 +54,14 @@ Engine(sta_mac=None, state_path=None, hist_s=300.0, log=print, baseline_path=Non
 | `step(now) -> dict` | decyzja dla chwili `now`, patrz [Wynik `step`](#wynik-step) |
 | `reference(now)` | bieżąca podstawa (słownik z profilami łączy, szumem, energią pustej sali, trybem) |
 | `save_state(path=None)` | zapis historii 5 min i ostatniej podstawy (zapis atomowy przez `.tmp`) |
-| `save_baseline(path, ref, source)` | zapis kalibracji (do `--baseline`) |
+| `save_baseline(path, ref, source)` | zapis kalibracji (do `--baseline`), z kluczem `progi` |
+| `walk_continue()` / `walk_skip()` | osoba kalibrująca jest w sali / pomiń kalibrację z osobą (bezpieczne z innego wątku) |
+| `set_thresholds(t_multi, info)` | ustawia próg „więcej niż 1 osoba” i proporcjonalnie próg energii wzmożonego ruchu |
 | `links_primary()` | obiekt `Link` łącza głównego |
 
 Atrybuty używane przez inne moduły: `links` (słownik `(rx, mac) -> Link`; `Link.name`, `Link.n_total`, `Link.last_t`),
-`primary` (nazwa łącza głównego), `locked`, `calib_s`, `calib_done`, `history`.
+`primary` (nazwa łącza głównego), `locked`, `calib_s`, `calib_done`, `history`, `walk_phase` (`None`, `czekam`, `osoba`,
+`gotowe`), `walk_s`, `t_multi`, `t_wzm_e` (progi w użyciu), `thresholds` (progi z kalibracji z osobą albo `None`).
 
 ### Cykl życia
 
@@ -64,6 +70,10 @@ stateDiagram-v2
     [*] --> identyfikacja: start
     identyfikacja --> kalibracja: ≥100 pakietów AP (albo ≥400 dowolnych) → łącza ustalone
     kalibracja --> wykrywanie: minął calib_s / historia ≥ 6 s
+    kalibracja --> czekam: walk_s > 0 i kalibracja udana
+    czekam --> osoba: walk_continue() (panel / Enter)
+    czekam --> wykrywanie: walk_skip()
+    osoba --> wykrywanie: minęło walk_s → progi z chodu jednej osoby
     wykrywanie --> wykrywanie: co 1 s step()
     wykrywanie --> kalibracja: brak podstawy (np. brak ramek Dopplera)
 ```
@@ -73,7 +83,17 @@ stateDiagram-v2
    układ łączy i MAC się zgadzają) i kalibracja z pliku (`_adopt_baseline`).
 2. **Kalibracja** (`calib_s > 0`): przez `calib_s` sekund rekordy dostają stan `empty`. Na końcu `_finish_calibration`
    wyznacza podstawę („spójna większość”) i zapisuje ją do `baseline_out`.
-3. **Wykrywanie**: co sekundę `_record` → `reference` → cechy → surowe wyniki → `Debounce` → flagi → `_entries` → `_anomalies`.
+3. **Kalibracja z osobą** (`walk_s > 0`): silnik stoi w trybie `kalibracja: czekam na osobę kalibrującą…` (bez flag
+   i alarmów; rekordy dostają stan `kalibracja_osoba`, więc nie wchodzą do podstawy), aż ktoś wywoła `walk_continue()`.
+   Potem przez `walk_s` s zbiera z sekund, w których osoba faktycznie idzie (`af ≥ 0,30`): `er6`, medianę prędkości
+   (`path_speed_p50`) i zmianę profilu najmniej zaburzonego łącza (`dev_min_links`). Z co najmniej `WALK_MIN_S` = 8 takich sekund:
+   - `t_multi = 1,1 × p90(er6)` (w zakresie 2,5–40);
+   - `t_wzm_e = 1,5 × t_multi`, `t_wzm_v = mediana prędkości + 0,15 m/s`;
+   - `t_static = 2 × mediana(dev_min_links)`: próg „więcej niż 1 osoba” bez ruchu.
+
+   Progi trafiają do `baseline_out` (klucz `progi`) i wracają przy `--baseline`. Za mało chodu: zostają progi domyślne
+   (5,2; 7,8; 0,85 m/s; bez progu statycznego).
+4. **Wykrywanie**: co sekundę `_record` → `reference` → cechy → surowe wyniki → `Debounce` → flagi → `_entries` → `_anomalies`.
 
 ### Wynik `step`
 
@@ -133,7 +153,10 @@ Zdarzenia (`event`): `weszla_jedna_osoba`, `weszlo_wiecej_niz_jedna` (z `update:
 | `T_ACTIVE_E` | 4,0 | ramka aktywna, gdy energia > 4× podstawy |
 | `T_MOVING_ACTIVE` | 0,30 | udział aktywnych ramek → ktoś idzie |
 | `T_MULTI_ENERGY` | 5,2 | mediana energii 6 s / podstawa → więcej niż jedna osoba |
-| `T_WZM_ENERGY`, `T_WZM_SPEED`, `T_WZM_REL` | 10, 1,8 m/s, 2,5 | wzmożony ruch (dowolny z warunków, gdy ktoś idzie) |
+| `WZM_E_K`, `WZM_V_MARGIN`, `T_WZM_REL`, `WZM_VOTES` | 1,5; 0,15 m/s; 2,0; 2 | wzmożony ruch = ktoś idzie i ≥ 2 z 3: energia ≥ 1,5 × `t_multi`, mediana prędkości ≥ chód + 0,15 m/s, energia ≥ 2× typowego ruchu |
+| `WALK_V50` | 0,70 m/s | typowa mediana prędkości chodu, gdy nie było kalibracji z osobą |
+| `T_STATIC_K` | 2,0 | więcej niż 1 osoba bez ruchu: `dev_min_links` ≥ 2 × mediana z chodu w kalibracji |
+| `WALK_Q`, `WALK_K`, `WALK_MIN_S` | 90, 1,1, 8 | kalibracja z osobą: `t_multi = 1,1 × p90` energii z ≥ 8 s chodu |
 | `T_DOOR` | 10,0 | skok kanału > 10× p99 podstawy |
 | `HIST_S`, `HOP_S`, `BUF_S` | 300, 1, 15 s | historia, krok decyzji, bufor surowych pakietów |
 | `DOP_WIN_S`, `DOP_LAG_S`, `FS_D` | 8 s, 1 s, 40 Hz | okno Dopplera, opóźnienie ramek, częstotliwość resamplingu |

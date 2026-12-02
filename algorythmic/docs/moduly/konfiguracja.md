@@ -12,8 +12,9 @@ wartości wpisane w kod.
     "obecnosc":   {"on": 2, "off": 6},
     "ruch":       {"on": 2, "off": 2},
     "wiele_osob": {"on": 3, "off": 10},
-    "wzmozony":   {"on": 4, "off": 2},
-    "anomalia":   {"on": 3, "off": 6}
+    "wzmozony":   {"on": 3, "off": 2},
+    "anomalia":   {"on": 3, "off": 6},
+    "wiele_osob_statycznie": {"on": 3, "off": 3}
   }
 }
 ```
@@ -39,7 +40,7 @@ pip jest doinstalowywany przez `get-pip.py`. Na końcu skrypt sprawdza import pa
 | katalog / plik | tworzony przez | zawartość |
 |---|---|---|
 | `state/live_state.json` | `Engine.save_state` (co 30 s i przy wyjściu) | historia 5 min i ostatnia podstawa |
-| `state/baseline.json` | kalibracja w `scan.py` / `realtime.py live` | podstawa pustej sali (do `--baseline`) |
+| `state/baseline.json` | kalibracja w `scan.py` / `realtime.py live` | podstawa pustej sali i `progi` z kalibracji z osobą (`wiele_osob`, `wzmozony_energia`, `chod_p50`, `chod_p90`, `chod_s`) – do `--baseline` |
 | `state/esp_stream.log` | `scan.py` | wyjście nadawcy `esp_workshop` |
 | `state/strefy_model.joblib` | `zones.ensure_model` | model stref |
 | `state/pokaz/*.json` | `pokaz.build` | pamięć podręczna przeliczonych pokazów |
