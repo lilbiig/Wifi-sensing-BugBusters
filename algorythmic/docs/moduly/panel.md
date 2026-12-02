@@ -95,15 +95,23 @@ Wszystkie zmiany stanu odbywają się pod `self.lock`, bo serwer HTTP jest wielo
 
 - **Kafle kamer** (K1–K7): obraz z kamery laptopa (`getUserMedia`, przycisk „Włącz kamerę”), ramka w kolorze poziomu,
   plakietka z godziną alarmu, mały znak ⚠, sygnał dźwiękowy przy alarmie. K2 przy dymie dostaje efekt „zadymienia”.
-  K7 ma podwójną szerokość, a przy aktywnym pokazie mapy pokazuje wideo z nagrania.
+  Przy aktywnym pokazie mapy K7 pokazuje wideo z nagrania. Kliknięcie w kafel K7 otwiera podgląd (jak inne kamery),
+  a przycisk **„Mapa stref ▶”** w prawym dolnym rogu kafla albo w podglądzie otwiera okno mapy stref.
 - **Schemat pomieszczeń** (SVG): każde pomieszczenie ma kolor swojej kamery (zielony / żółty / czerwony). Kliknięcie
-  otwiera okno kamery. Po najechaniu na salę konferencyjną albo kafel K7 pojawia się przycisk **„Mapa stref ▶”**.
+  otwiera okno kamery. Na sali konferencyjnej jest przycisk **„Mapa stref ▶”**, a na kafel K7 pojawia się on po najechaniu.
 - **Flagi CSI i paski cech** z progami: ruch, energia, zmiana kanału; pasek kalibracji.
 - **Sterowanie:** odbij kartę, dym, strefa (wg godzin / zamknięta / otwarta), wejście bez karty, pokaz K7, potwierdź wszystkie.
 - **Dziennik** alarmów, zdarzeń i działań operatora.
 - **Okno mapy stref:** wideo z nagrania obok heatmapy (paleta inferno) z sektorami, płytkami i pozycją. Do tego paski
   prawdopodobieństwa stref, flagi silnika z tego samego nagrania, pasek przewijania, pauza i synchronizacja wideo ±0,25 s.
-  Wideo jest co 0,2 s dociągane do pozycji pętli.
+- **Wideo pokazu:** film K7 to jeden element `<video>` (`#zvid`), przenoszony między kafelkiem, podglądem i oknem mapy.
+  Przy przełączaniu film się nie przeładowuje, tylko gra dalej. Co 0,2 s jest dociągany do zegara pokazu
+  (czas wideo = pozycja CSI − start wideo). Heatmapa bierze klatkę z tego samego zegara.
+- **Filtry mapy stref** (stałe na początku sekcji mapy w `panel.html`, liczone raz dla całego nagrania w `zPrep`):
+  - próg aktywacji `PROG_AKT` / `PROG_OBEC`: poniżej niego mapa jest „ciemna”, bez strefy i pozycji;
+  - mapa zapala się po `POTW_WEJ_S` s ponad progiem i gaśnie poniżej `PROG_GASZ` × próg;
+  - strefa musi być wsparta przez heatmapę: średnia jasność strefy ≥ `WSPARCIE` × maksimum, prawdopodobieństwo ≥ `P_MIN`;
+  - zmiana strefy na sąsiednią musi się utrzymać `POTW_ZMIANA_S` s, a na odległą o więcej niż 1 kratkę `POTW_SKOK_S` s.
 - Stan pobierany jest co 0,5 s (`/api/stan`). Brak połączenia sygnalizuje plakietka w nagłówku.
 - Parametry testowe w adresie: `#kamera=<blok>` otwiera okno bloku, `#autokamera` włącza kamerę, `#pokaz` / `#strefy`
   otwiera okno mapy stref.

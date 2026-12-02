@@ -244,6 +244,14 @@ i `pokaz.py`:
   Wskazuje jedną z 6 stref A1–C2 albo „pusto”. Wynik jest wygładzany w czasie.
 - Podstawa pustej sali pochodzi z nagrania `pusty` tej samej sesji albo z pierwszych sekund nagrania
   (`zones.baseline_from_rows`, ta sama matematyka co `Live.calibrate_live`).
+- **W pokazie** (`pokaz.py`) klatki są liczone co 0,12 s z kroczącego okna 2 s. Wynik każdego łącza to mediana
+  z 3 ostatnich klatek, więc pojedyncza szpilka nie zapala mapy.
+- **W panelu** strefa świeci tylko wtedy, gdy:
+  - mapa przekracza próg aktywacji;
+  - heatmapa świeci w tej strefie;
+  - zmiana strefy utrzymała się chwilę: 0,25 s dla strefy sąsiedniej, 0,5 s dla odległej.
+
+  Dzięki temu nie ma jednoklatkowych „skoków” na drugi koniec sali (szczegóły: [panel.md](moduly/panel.md#strona-webpanelhtml)).
 
 Trafność modelu na nagraniach spoza treningu podaje [walidacja.md](walidacja.md#5-mapa-stref).
 
