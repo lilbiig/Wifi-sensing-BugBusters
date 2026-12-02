@@ -89,7 +89,8 @@ def run_engine(paths, calib_s=0.0, baseline_path=None, baseline_out=None):
                          "anomaly_keys": o.get("anomaly_keys", []), "af_sec": o.get("af_sec"),
                          "doors": [d - t0 for d in o.get("doors_new", [])], "state": rec.get("state"),
                          "E": rec.get("E"), "ft": [x - t0 for x in rec.get("ft", [])], "f85": rec.get("f85"),
-                         "refE": (eng.reference(nxt) or {}).get("E") if o.get("features") else None})
+                         "refE": (eng.reference(nxt) or {}).get("E") if o.get("features") else None,
+                         "refEh": (eng.reference(nxt) or {}).get("Eh") if o.get("features") else None})
             nxt += E.HOP_S
         eng.ingest(p)
     link = eng.links_primary()
@@ -297,13 +298,13 @@ def fig_doppler(L):
     band = f >= 1.0
     E_ = S[band].sum(0)
     refE = np.median([o["refE"] for o in r["outs"] if o["refE"]])
-    cum = np.cumsum(S[band], 0) / np.maximum(E_, 1e-18)
-    f85 = f[band][np.argmax(cum >= 0.85, 0)]
     fig, ax = plt.subplots(3, 1, figsize=(10, 7.4), sharex=True, gridspec_kw={"height_ratios": [2.3, 1.3, 1.3]})
     ax[0].pcolormesh(ft, f, 10 * np.log10(S + 1e-12), shading="nearest", cmap="Blues",
                      vmin=np.percentile(10 * np.log10(S + 1e-12), 30), vmax=np.percentile(10 * np.log10(S + 1e-12), 99.5))
     ax[0].axhline(1.0, color=C2, lw=1, ls="--")
     ax[0].text(ft[0] + 1, 1.6, "pasmo ruchu ≥ 1 Hz", color=INK, fontsize=8, bbox=dict(facecolor=SURF, edgecolor="none", alpha=0.85, pad=1.5))
+    ax[0].axhline(E.BAND_HI, color=C2, lw=1, ls=":")
+    ax[0].text(ft[0] + 1, E.BAND_HI + 0.6, f"górne pasmo ≥ {E.BAND_HI:g} Hz (szybkie składowe / szum)", color=INK, fontsize=8, bbox=dict(facecolor=SURF, edgecolor="none", alpha=0.85, pad=1.5))
     ax[0].set_ylabel("częstotliwość [Hz]"); ax[0].grid(False)
     ax[0].set_title("Spektrogram Dopplera (suma 3 składowych PCA, okno 8 s jak w silniku) – dlugie2")
     ax[1].semilogy(ft, E_ / refE, color=C1, lw=0.7)
@@ -311,13 +312,12 @@ def fig_doppler(L):
     ax[1].text(ft[-1], E.T_ACTIVE_E * 0.55, f"ramka aktywna > {E.T_ACTIVE_E:.0f}× pustej sali", ha="right", va="top", fontsize=8, color=INK, bbox=dict(facecolor=SURF, edgecolor="none", alpha=0.85, pad=1.5))
     ax[1].set_ylabel("energia / podstawa")
     ax[1].set_title("Energia ruchu w ramce względem pustej sali")
-    sp = np.where(E_ / refE > E.T_ACTIVE_E, f85 * E.LAMBDA, np.nan)
-    ax[2].plot(ft, sp, ".", ms=2.5, color=C2)
-    vthr = E.WALK_V50 + E.WZM_V_MARGIN
-    ax[2].axhline(vthr, color=INK2, lw=1, ls="--")
-    ax[2].text(ft[-1], vthr + 0.15, f"cecha wzmożenia: mediana z 4 s ≥ {vthr:.2f} m/s (bez kalibracji z osobą)", ha="right", fontsize=8, color=INK, bbox=dict(facecolor=SURF, edgecolor="none", alpha=0.85, pad=1.5))
-    ax[2].set_ylabel("m/s"); ax[2].set_ylim(0, 4)
-    ax[2].set_title("Prędkość zmiany długości ścieżki f85·λ (tylko ramki aktywne)")
+    refEh = np.median([o["refEh"] for o in r["outs"] if o.get("refEh")])
+    ax[2].semilogy(ft, S[f >= E.BAND_HI].sum(0) / refEh, color=C2, lw=0.7)
+    ax[2].axhline(E.T_WZM_HI, color=INK2, lw=1, ls="--")
+    ax[2].text(ft[-1], E.T_WZM_HI * 1.15, f"cecha wzmożenia: mediana z 4 s ≥ {E.T_WZM_HI:g}× (bez kalibracji z osobą)", ha="right", fontsize=8, color=INK, bbox=dict(facecolor=SURF, edgecolor="none", alpha=0.85, pad=1.5))
+    ax[2].set_ylabel("× pustej sali")
+    ax[2].set_title(f"Szybkie składowe: energia pasma ≥ {E.BAND_HI:g} Hz względem pustej sali")
     ax[2].set_xlabel("czas od początku nagrania [s]")
     gt = r["gt"]
     for a in ax[1:]:
@@ -405,7 +405,7 @@ def fig_features(L, name, fname):
     rows = [("dev_ratio", "zmiana profilu / szum", E.T_PRESENCE_DEV, ("osoby", lambda v: v > 0), "ktoś jest (statycznie)", True),
             ("active_fraction", "udział ramek aktywnych (4 s)", E.T_MOVING_ACTIVE, ("ruch", lambda v: v == 1), "ktoś idzie", False),
             ("energy_ratio_6s", "mediana energii / podstawa (6 s)", E.T_MULTI_ENERGY, ("osoby", lambda v: v > 1), "więcej niż jedna osoba", True),
-            ("wzm_votes", "liczba cech wzmożenia (0–3)", 2, ("wzm", lambda v: v == 1), "wzmożony ruch (gdy ktoś idzie): 2 z 3 cech", False)]
+            ("wzm_votes", "głosy wzmożenia (0–4)", 2, ("wzm", lambda v: v == 1), "wzmożony ruch (gdy ktoś idzie): ≥ 2 głosy (szybkie składowe = 2)", False)]
     fig, axes = plt.subplots(len(rows), 1, figsize=(10, 9), sharex=True)
     for ax, (k, lab, thr, tk, fl, logy) in zip(axes, rows):
         shade_truth(ax, gt, off, tk, t_max=t[-1])
@@ -421,7 +421,7 @@ def fig_features(L, name, fname):
             v = np.maximum(v, 0.05)
         ax.plot(t, v, color=C1, lw=1.2, drawstyle="steps-post" if k == "wzm_votes" else "default")
         if k == "wzm_votes":
-            ax.set_ylim(-0.2, 3.3); ax.set_yticks([0, 1, 2, 3])
+            ax.set_ylim(-0.2, 4.3); ax.set_yticks([0, 1, 2, 3, 4])
         if logy:
             from matplotlib.ticker import FuncFormatter, NullFormatter
             ax.yaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:g}"))
@@ -492,7 +492,7 @@ def fig_distributions(L):
              ("więcej niż 1 osoba (gdy ktoś idzie)", ["dlugie2", "1605"], "energy_ratio_6s", 2, lambda v: v > 1, E.T_MULTI_ENERGY, True,
               "mediana energii / podstawa", ("1 osoba", "2–3 osoby")),
              ("wzmożony ruch (gdy ktoś idzie)", ["dlugie2", "1605"], "wzm_votes", 4, lambda v: v == 1, 1.5, False,
-              "liczba cech wzmożenia (próg: 2 z 3)", ("zwykły ruch", "wzmożony"))]
+              "głosy wzmożenia (próg: 2; szybkie składowe = 2)", ("zwykły ruch", "wzmożony"))]
     fig, axes = plt.subplots(1, 4, figsize=(12.5, 3.6))
     stats = {}
     for ax, (title, names, key, idx, fn, thr, logx, xl, cls) in zip(axes, specs):
@@ -513,7 +513,7 @@ def fig_distributions(L):
         neg, pos = np.array(neg), np.array(pos)
         allv = np.concatenate([neg, pos])
         bins = (np.logspace(np.log10(max(allv.min(), 0.02)), np.log10(allv.max() * 1.05), 30) if logx
-                else np.arange(-0.5, 4) if key == "wzm_votes" else np.linspace(0, 1, 26))
+                else np.arange(-0.5, 5) if key == "wzm_votes" else np.linspace(0, 1, 26))
         ax.hist(neg, bins=bins, color=C1, alpha=0.55, label=f"{cls[0]} (n={len(neg)})")
         ax.hist(pos, bins=bins, color=C2, alpha=0.55, label=f"{cls[1]} (n={len(pos)})")
         if logx:
@@ -521,7 +521,7 @@ def fig_distributions(L):
         ax.axvline(thr, color=INK, ls="--", lw=1.2)
         ax.text(thr, ax.get_ylim()[1] * 0.97, f" próg {thr:g}", fontsize=8, va="top", color=INK2)
         if key == "wzm_votes":
-            ax.set_xticks([0, 1, 2, 3])
+            ax.set_xticks([0, 1, 2, 3, 4])
         ax.set_title(title, fontsize=9.5); ax.set_xlabel(xl)
         ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.2), fontsize=7.5, ncol=1)
         stats[title] = {"ponizej_progu_neg": float((neg < thr).mean()) if len(neg) else None,

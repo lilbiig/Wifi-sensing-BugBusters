@@ -116,8 +116,8 @@ flowchart LR
 |---|---|---|---|
 | ktoś jest | zmiana kształtu profilu względem pustej sali (w jednostkach szumu pustej sali) **albo** ruch | 6× szumu | osoba przesłania i odbija ścieżki, więc profil po podnośnych trwale zmienia kształt ([wykres 3](img/03_profil_statyczny.png)) |
 | ktoś idzie | udział ramek Dopplera z energią > 4× pustej sali w ostatnich 4 s | ≥ 30% | w pustej sali i przy siedzeniu ramek aktywnych prawie nie ma, przy chodzeniu są stale ([wykres 5](img/05_rozklady_cech.png)) |
-| więcej niż jedna osoba | mediana energii ruchu z 6 s względem pustej sali; bez ruchu: zmiana profilu na **każdym** łączu | 5,2× albo z kalibracji z osobą | kilka osób sumuje energię; jedna nieruchoma osoba zaburza głównie łącze, przy którym jest, kilka rozproszonych – wszystkie |
-| wzmożony ruch | **2 z 3**: energia ≥ 1,5 × próg „więcej niż 1”, mediana prędkości ≥ chód 1 osoby + 0,15 m/s, energia ≥ 2× typowego ruchu z 5 min | – | bieg daje szybsze i silniejsze zmiany; jedna cecha naraz myliła się przy kilku osobach idących spokojnie |
+| więcej niż jedna osoba | mediana energii ruchu z 6 s względem pustej sali (tylko w ruchu) | 5,2× albo z kalibracji z osobą | kilka osób sumuje energię; stojących osób nie liczymy – przy krótkich łączach jedna stojąca osoba zaburza kanał tak samo jak dwie |
+| wzmożony ruch | szybkie składowe (energia Dopplera ≥ 13 Hz ponad poziom bez ruchu) albo naraz: energia ≥ 1,5 × próg „więcej niż 1” i ≥ 2× typowego ruchu z 5 min | 1,2 × chód 1 osoby z kalibracji (bez: 3×) | szybkie ruchy rąk i ciała dają wysokie częstotliwości Dopplera; na próbach 9 i 5 m ta cecha jako jedyna oddzielała wzmożony ruch od chodu (AUC 1,00) |
 | weszła 1 / weszło > 1 osoba | do **pustej** sali: ≥ 1,5 s ciszy, potem ≥ 3 s ruchu | – | wejście to przejście z ciszy w ruch |
 | anomalie | pakiety, RSSI, obcy nadawcy, skok kanału bez ruchu, ruch tylko na drugim łączu, trwała zmiana otoczenia | – | objawy awarii, zakłóceń albo zmiany otoczenia |
 

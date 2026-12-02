@@ -33,13 +33,13 @@
     "n": 67
    },
    "wzm": {
-    "tp": 12,
-    "fn": 4,
-    "fp": 13,
-    "tn": 121,
-    "czulosc": 0.75,
-    "swoistosc": 0.9029850746268657,
-    "bal_acc": 0.8264925373134329,
+    "tp": 5,
+    "fn": 11,
+    "fp": 0,
+    "tn": 134,
+    "czulosc": 0.3125,
+    "swoistosc": 1.0,
+    "bal_acc": 0.65625,
     "n": 150
    }
   }
@@ -50,21 +50,21 @@
    "ktos_jest": {
     "tp": 399,
     "fn": 28,
-    "fp": 28,
-    "tn": 2,
+    "fp": 24,
+    "tn": 6,
     "czulosc": 0.9344262295081968,
-    "swoistosc": 0.06666666666666667,
-    "bal_acc": 0.5005464480874318,
+    "swoistosc": 0.2,
+    "bal_acc": 0.5672131147540984,
     "n": 457
    },
    "wiecej": {
-    "tp": 95,
-    "fn": 37,
+    "tp": 82,
+    "fn": 50,
     "fp": 70,
     "tn": 255,
-    "czulosc": 0.7196969696969697,
+    "czulosc": 0.6212121212121212,
     "swoistosc": 0.7846153846153846,
-    "bal_acc": 0.7521561771561771,
+    "bal_acc": 0.7029137529137529,
     "n": 457
    },
    "idzie": {
@@ -80,11 +80,11 @@
    "wzm": {
     "tp": 4,
     "fn": 0,
-    "fp": 20,
-    "tn": 454,
+    "fp": 9,
+    "tn": 465,
     "czulosc": 1.0,
-    "swoistosc": 0.9578059071729957,
-    "bal_acc": 0.9789029535864979,
+    "swoistosc": 0.9810126582278481,
+    "bal_acc": 0.990506329113924,
     "n": 478
    }
   }
@@ -104,14 +104,14 @@
   },
   "więcej niż 1 osoba (gdy ktoś idzie)": {
    "ponizej_progu_neg": 0.4470588235294118,
-   "powyzej_progu_pos": 0.7412935323383084,
+   "powyzej_progu_pos": 0.7736842105263158,
    "n_neg": 85,
-   "n_pos": 201
+   "n_pos": 190
   },
   "wzmożony ruch (gdy ktoś idzie)": {
-   "ponizej_progu_neg": 0.84,
-   "powyzej_progu_pos": 0.85,
-   "n_neg": 275,
+   "ponizej_progu_neg": 0.8977272727272727,
+   "powyzej_progu_pos": 0.7,
+   "n_neg": 264,
    "n_pos": 20
   }
  },

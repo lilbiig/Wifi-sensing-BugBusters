@@ -65,7 +65,7 @@ Fragment prawdziwego raportu (`realtime.py report ../esp_workshop/data/dlugie2/0
 ```
 Raport flag CSI – ../esp_workshop/data/dlugie2/0/0_osoba1_01.csv
 Łącza: STA→RX1, STA→RX2, TX2→RX2 (główne STA→RX1)
-Potwierdzanie (kolejne sekundy włącz/wyłącz): obecnosc 2/6, ruch 2/2, wiele_osob 3/10, wzmozony 3/2, anomalia 3/6, wiele_osob_statycznie 3/3
+Potwierdzanie (kolejne sekundy włącz/wyłącz): obecnosc 2/6, ruch 2/2, wiele_osob 3/10, wzmozony 5/2, anomalia 3/6, wiele_osob_statycznie 3/3
 Flaga zmienia się, gdy surowy wynik utrzyma się przez tyle kolejnych sekund; do tego ok. 1–2 s opóźnienia detekcji ruchu.
 
 16:38:04  czas 00:00  podstawa: identyfikacja łączy

@@ -59,13 +59,24 @@ EVENT_HOLD_S = 5.0      # jak długo flaga wejścia jest widoczna po zdarzeniu
 REANCHOR_S = 180.0
 # wzmożony ruch = ktoś idzie i co najmniej WZM_VOTES z trzech cech (jedna cecha sama dawała dużo fałszywych alarmów):
 WZM_E_K = 1.5           #  1) energia (6 s) ≥ 1.5 × próg "więcej niż 1 osoba" (kilka osób idących spokojnie to jeszcze nie wzmożenie)
-WZM_V_MARGIN = 0.15     #  2) mediana prędkości zmiany ścieżki ≥ typowy chód 1 osoby + 0.15 m/s (1 przedział częstotliwości)
+WZM_HI_K = 1.2          #  2) szybkie składowe: energia górnego pasma (≥ BAND_HI) ≥ 1.2 × jej poziom w chodzie 1 osoby z kalibracji
+T_WZM_HI = 3.0          #     ... bez kalibracji z osobą: ≥ 3 × pusta sala (chód 1 osoby: 1.3–2.6× na próbach 12/9/5 m)
 T_WZM_REL = 2.0         #  3) energia (4 s) ≥ 2 × typowy ruch z ostatnich 5 minut
 WZM_VOTES = 2
-WALK_V50 = 0.70         # typowa mediana prędkości chodu 1 osoby [m/s], gdy nie było kalibracji z osobą (0.61–0.76 na nagraniach)
+WZM_HI_VOTES = 2        # ile głosów ma cecha 2) (szybkie składowe) – jedyna rozdzielająca wzmożony ruch od chodu na próbach 9 i 5 m
+T_NOISE_Z = 2.0         # anomalia "szum szerokopasmowy": górne pasmo ≥ 3 × pusta sala, gdy nikt się nie rusza
+HI_FLOOR_S = 120.0      # cecha 2) liczona ponad poziom górnego pasma w sekundach BEZ ruchu z ostatnich 2 min: stały szum
+                        # (próba 12 m: 8–15× przez minutę przy stojących osobach) nie jest wzmożonym ruchem
 T_WZM_ENERGY = WZM_E_K * T_MULTI_ENERGY   # próg energii wzmożonego ruchu bez kalibracji
-T_STATIC_K = 2.0        # więcej niż 1 osoba bez ruchu: zmiana profilu na NAJMNIEJ zaburzonym łączu ≥ 2 × mediana tej
-                        # wartości podczas chodu 1 osoby w kalibracji (1 osoba zaburza głównie łącze, przy którym jest)
+BAND_HI = 13.0          # [Hz] górne pasmo Dopplera (> 1.6 m/s zmiany ścieżki): szybkie ruchy rąk/ciała i szum szerokopasmowy
+BAND_LO = (1.0, 6.5)    # [Hz] pasmo chodu
+NOISE_ALPHA = 0.2       # szum szerokopasmowy (zakłócenia, niestabilny odbiornik) podnosi CAŁE widmo równo, człowiek głównie
+                        # 1–6 Hz (nadwyżka górnego pasma ≤ ~0.1 × nadwyżki pasma chodu). Szum = część nadwyżki górnego pasma,
+                        # której ruch nie tłumaczy: n = max(0, (hi−1) − α(lo−1)) / (1−α); odejmowany od energii ruchu
+                        # (bez tego stojąca osoba przy zakłóceniach = "idzie", a odjęcie całej nadwyżki zaniżało energię kilku osób)
+STATIC_MULTI = False    # więcej niż 1 osoba bez ruchu (zmiana profilu każdego łącza) – WYŁĄCZONE: na próbach 9 i 5 m jedna
+                        # stojąca osoba zaburzała łącza tak samo jak dwie (fałszywe "więcej niż 1" w 24–65% sekund)
+T_STATIC_K = 2.0        # (gdy włączone) zmiana profilu na NAJMNIEJ zaburzonym łączu ≥ 2 × mediana z chodu 1 osoby
 T_DOOR = 10.0           # zmiana skokowa kanału: > 10 × p99 podstawy
 WALK_Q, WALK_K = 90, 1.1  # kalibracja z osobą: próg wielu osób = 1.1 × p90 energii (6 s) chodu jednej osoby
 WALK_MIN_S = 8          # ... z co najmniej tylu sekund, w których osoba faktycznie szła (udział aktywnych ramek ≥ 0.30)
@@ -74,7 +85,7 @@ VALID_IDX = {0: np.r_[38:64, 2:27], 1: np.r_[6:32, 33:59], 2: np.r_[6:32, 33:59]
 # Potwierdzanie: stan flagi zmienia się dopiero, gdy surowy wynik utrzyma się przez N kolejnych decyzji (sekund).
 # Wartości (opis pochodzenia) są w debounce.json; poniżej zapas na wypadek braku pliku.
 DEBOUNCE = {"obecnosc": {"on": 2, "off": 6}, "ruch": {"on": 2, "off": 2},
-            "wiele_osob": {"on": 3, "off": 10}, "wzmozony": {"on": 3, "off": 2}, "anomalia": {"on": 3, "off": 6},
+            "wiele_osob": {"on": 3, "off": 10}, "wzmozony": {"on": 5, "off": 2}, "anomalia": {"on": 3, "off": 6},
             "wiele_osob_statycznie": {"on": 3, "off": 3}}
 ANOM_IMMEDIATE = ("skok_kanalu", "zmiana_otoczenia", "brak_pakietow")   # zdarzenia jednorazowe / już mierzone czasem
 _DEB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "debounce.json")
@@ -183,8 +194,9 @@ class Engine:
         # walk_auto_s: potwierdzenie automatyczne po tylu sekundach od pierwszej decyzji (nagrania, testy)
         self.walk_s, self.walk_auto_s, self.walk_phase, self.walk_end = float(walk_s or 0), walk_auto_s, None, None
         self.walk_samples, self._walk_cmd, self.t_first = [], None, None
+        self.hi_still, self.hi_floor = deque(), 1.0      # górne pasmo w sekundach bez ruchu (poziom szumu)
         self.t_multi, self.t_wzm_e, self.thresholds = T_MULTI_ENERGY, T_WZM_ENERGY, None
-        self.t_wzm_v, self.t_static = WALK_V50 + WZM_V_MARGIN, None    # t_static: tylko z kalibracji z osobą
+        self.t_wzm_h, self.t_static = T_WZM_HI, None    # t_static: tylko z kalibracji z osobą (i STATIC_MULTI)
         if baseline_path:
             with open(baseline_path) as fh:
                 self._baseline_raw = json.load(fh)
@@ -292,7 +304,7 @@ class Engine:
         self.log(f"# wczytano kalibrację pustego pokoju ({ref.get('n')} s, {b.get('source', '?')})")
         if b.get("progi"):
             pr = b["progi"]
-            self.set_thresholds(pr["wiele_osob"], pr, pr.get("chod_v50"), pr.get("chod_dev_min"))
+            self.set_thresholds(pr["wiele_osob"], pr, pr.get("chod_szybkie"), pr.get("chod_dev_min"))
             self.log("# wczytano progi z kalibracji z osobą: " + self.describe_thresholds())
 
     def save_baseline(self, path, ref, source=""):
@@ -310,24 +322,24 @@ class Engine:
         """Pomiń kalibrację z osobą (zostają progi domyślne)."""
         self._walk_cmd = "pomin"
 
-    def set_thresholds(self, t_multi, info=None, walk_v50=None, walk_dev_min=None):
-        """Progi z chodu jednej osoby: t_multi (energia), walk_v50 (typowa prędkość), walk_dev_min (typowa zmiana
-        profilu najmniej zaburzonego łącza)."""
+    def set_thresholds(self, t_multi, info=None, walk_hi=None, walk_dev_min=None):
+        """Progi z chodu jednej osoby: t_multi (energia), walk_hi (typowa energia górnego pasma – szybkie składowe),
+        walk_dev_min (typowa zmiana profilu najmniej zaburzonego łącza; używana tylko przy STATIC_MULTI)."""
         lo, hi = T_MULTI_RANGE
         self.t_multi = float(min(hi, max(lo, t_multi)))
         self.t_wzm_e = WZM_E_K * self.t_multi
-        self.t_wzm_v = (walk_v50 if walk_v50 else WALK_V50) + WZM_V_MARGIN
-        self.t_static = T_STATIC_K * walk_dev_min if walk_dev_min else None
+        self.t_wzm_h = WZM_HI_K * walk_hi if walk_hi else T_WZM_HI
+        self.t_static = T_STATIC_K * walk_dev_min if walk_dev_min and STATIC_MULTI else None
         keep = {k: v for k, v in (info or {}).items() if k in ("zrodlo", "chod_s", "chod_p50", "chod_p90")}
         self.thresholds = {**keep, "wiele_osob": round(self.t_multi, 2), "wzmozony_energia": round(self.t_wzm_e, 2),
-                           "chod_v50": _f(walk_v50, 3), "wzmozony_predkosc": round(self.t_wzm_v, 3),
+                           "chod_szybkie": _f(walk_hi, 3), "wzmozony_szybkie": round(self.t_wzm_h, 3),
                            "chod_dev_min": _f(walk_dev_min, 4), "wiele_osob_statycznie": _f(self.t_static, 4)}
 
     def describe_thresholds(self):
         return (f"więcej niż 1 osoba ≥ {self.t_multi:.1f}× energii pustej sali"
                 + (f" albo bez ruchu: zmiana profilu każdego łącza ≥ {self.t_static:.2f}× szumu" if self.t_static else "")
-                + f"; wzmożony ruch: 2 z 3 (energia ≥ {self.t_wzm_e:.1f}×, prędkość ≥ {self.t_wzm_v:.2f} m/s, "
-                  f"≥ {T_WZM_REL:g}× typowego ruchu)")
+                + f"; wzmożony ruch: szybkie składowe ≥ {self.t_wzm_h:.1f}× pustej sali albo naraz energia "
+                  f"≥ {self.t_wzm_e:.1f}× i ≥ {T_WZM_REL:g}× typowego ruchu")
 
     def _finish_walk(self, now):
         self.walk_phase = "gotowe"
@@ -336,12 +348,12 @@ class Engine:
             self.log(f"! kalibracja z osobą nieudana: tylko {len(x)} s chodu (potrzeba {WALK_MIN_S}) – zostają progi domyślne")
             return
         p50, p90 = float(np.median(x)), float(np.percentile(x, WALK_Q))
-        v = [s[1] for s in self.walk_samples if s[1] is not None]
+        h = [s[1] for s in self.walk_samples if s[1] is not None]
         dm = [s[2] for s in self.walk_samples if s[2] is not None]
         self.deb["obecnosc"].state = True        # osoba kalibrująca jest w sali – bez mignięcia "nikogo nie ma"
         self.set_thresholds(WALK_K * p90, {"zrodlo": f"kalibracja z osobą {datetime.fromtimestamp(now):%Y-%m-%d %H:%M:%S}",
                                            "chod_s": len(x), "chod_p50": round(p50, 2), "chod_p90": round(p90, 2)},
-                            float(np.median(v)) if len(v) >= WALK_MIN_S else None,
+                            float(np.median(h)) if len(h) >= WALK_MIN_S else None,
                             float(np.median(dm)) if len(dm) >= WALK_MIN_S else None)
         self.log(f"# kalibracja z osobą zakończona ({len(x)} s chodu, energia 1 osoby: mediana {p50:.1f}×, p90 {p90:.1f}×): "
                  + self.describe_thresholds())
@@ -421,6 +433,10 @@ class Engine:
         if not len(E) or self.primary not in ref["links"]:
             return None
         ref["E"] = float(np.median(E))
+        H = np.concatenate([r["Eh"] for r in R if r.get("Eh")]) if any(r.get("Eh") for r in R) else np.array([])
+        ref["Eh"] = float(np.median(H)) if len(H) else None
+        Lo = np.concatenate([r["El"] for r in R if r.get("El")]) if any(r.get("El") for r in R) else np.array([])
+        ref["El"] = float(np.median(Lo)) if len(Lo) else None
         ref["d_noise"] = max(float(np.percentile(D, 99)), 1e-4) if len(D) >= 10 else None
         return ref
 
@@ -467,6 +483,8 @@ class Engine:
             ft = ts + tn[0]
             sel = (ft > now - DOP_LAG_S - HOP_S) & (ft <= now - DOP_LAG_S)
             rec["E"], rec["f85"], rec["ft"] = E[sel].tolist(), f85[sel].tolist(), ft[sel].tolist()
+            rec["Eh"] = S[f >= BAND_HI].sum(0)[sel].tolist()
+            rec["El"] = S[(f >= BAND_LO[0]) & (f < BAND_LO[1])].sum(0)[sel].tolist()
             # skokowa zmiana profilu w punkcie c: korelacja profili 1.25 s przed i po (opóźnienie 1.45 s)
             d, dt = [], []
             for c in np.arange(now - 1.45 - HOP_S + 0.1, now - 1.45 + 1e-9, 0.1):
@@ -491,11 +509,24 @@ class Engine:
         return float((1 - np.corrcoef(np.mean(prof, 0), rl["prof"])[0, 1]) / rl["dev_noise"])
 
     def _frames(self, rec, t0):
-        E, F, T = [], [], []
+        """Ramki Dopplera od t0: energia, f85, czas, energia górnego pasma i pasma chodu, szum tej sekundy (z)."""
+        E, F, T, H, L, Z = [], [], [], [], [], []
         for r in list(self.history) + [rec]:
             if r.get("ft") and r["t"] >= t0:
-                E += r["E"]; F += r["f85"]; T += r["ft"]
-        return np.array(E), np.array(F), np.array(T)
+                nan = [np.nan] * len(r["E"])
+                E += r["E"]; F += r["f85"]; T += r["ft"]; H += r.get("Eh") or nan; L += r.get("El") or nan
+                Z += [r.get("z", 0.0)] * len(r["E"])
+        return np.array(E), np.array(F), np.array(T), np.array(H), np.array(L), np.array(Z)
+
+    @staticmethod
+    def _noise(H, L, ref):
+        """(hi, n): energia górnego pasma / pusta sala (mediana okna) i szum szerokopasmowy n (× pustej sali);
+        (None, 0) przy starej podstawie bez Eh/El."""
+        ok = np.isfinite(H) & np.isfinite(L) if len(H) else np.zeros(0, bool)
+        if not (ref.get("Eh") and ref.get("El") and ok.any()):
+            return None, 0.0
+        hi, lo = float(np.median(H[ok]) / ref["Eh"]), float(np.median(L[ok]) / ref["El"])
+        return hi, max(0.0, (hi - 1) - NOISE_ALPHA * (lo - 1)) / (1 - NOISE_ALPHA)
 
     # ------------------------------------------------------------ krok
     def step(self, now):
@@ -561,24 +592,28 @@ class Engine:
         dev = (1 - np.corrcoef(np.mean(prof, 0), rp["prof"])[0, 1]) / rp["dev_noise"]
 
         # --- ruch (Doppler)
-        E4, F4, _ = self._frames(rec, now - WIN_MOVE_S)
-        E6, _, _ = self._frames(rec, now - WIN_MULTI_S)
-        act4 = E4 > T_ACTIVE_E * ref["E"]
+        E4, F4, _, H4, L4, _ = self._frames(rec, now - WIN_MOVE_S)
+        E6, _, _, H6, L6, _ = self._frames(rec, now - WIN_MULTI_S)
+        # szum szerokopasmowy (× pustej sali) odejmowany od energii ruchu – patrz NOISE_ALPHA
+        (hi4, z4), (_, z6) = self._noise(H4, L4, ref), self._noise(H6, L6, ref)
+        r4 = E4 / ref["E"] - z4
+        act4 = r4 > T_ACTIVE_E
         af = float(act4.mean()) if len(E4) else 0.0
-        er4 = float(np.median(E4) / ref["E"]) if len(E4) else 0.0
-        er6 = float(np.median(E6) / ref["E"]) if len(E6) else 0.0
+        er4 = float(np.median(r4)) if len(E4) else 0.0
+        er6 = float(np.median(E6) / ref["E"] - z6) if len(E6) else 0.0
         speed = float(np.percentile(F4[act4], 90) * LAMBDA) if act4.sum() >= 3 else None
         speed50 = float(np.median(F4[act4]) * LAMBDA) if act4.sum() >= 3 else None
         devs = [d for d in (self._dev2(rec, ref, n, now) for n in ref["links"]) if d is not None]
         dev_min = min(devs) if len(devs) >= 2 else None      # najmniej zaburzone łącze
-        rec["af"] = float((np.array(rec["E"]) > T_ACTIVE_E * ref["E"]).mean()) if rec["E"] else 0.0
+        rec["af"] = float((np.array(rec["E"]) / ref["E"] - z4 > T_ACTIVE_E).mean()) if rec["E"] else 0.0
+        rec["z"] = z4
 
         # surowe wyniki tej sekundy
         mov_hist = [r["er"] for r in self.history if r.get("state") == "moving" and r.get("er")]
         rel = er4 / np.median(mov_hist) if len(mov_hist) >= 20 else 0
         if self.walk_phase == "osoba":                     # kalibracja z osobą: zbieraj energię chodu, bez decyzji
             if af >= T_MOVING_ACTIVE:
-                self.walk_samples.append((er6, speed50, dev_min))
+                self.walk_samples.append((er6, hi4, dev_min))
             rec["state"], rec["er"] = "kalibracja_osoba", er4
             if now < self.walk_end:
                 out["mode"] = f"kalibracja z osobą: chodź po całej sali, zostało {self.walk_end - now:.0f} s"
@@ -586,7 +621,7 @@ class Engine:
                                      "chod_s": len(self.walk_samples)}
                 out["features"] = {"dev_ratio": _f(dev, 1), "active_fraction": _f(af, 2), "energy_ratio_4s": _f(er4, 2),
                                    "energy_ratio_6s": _f(er6, 2), "path_speed_p90": _f(speed, 2),
-                                   "path_speed_p50": _f(speed50, 2), "dev_min_links": _f(dev_min, 2)}
+                                   "path_speed_p50": _f(speed50, 2), "dev_min_links": _f(dev_min, 2), "hi_ratio": _f(hi4, 2)}
                 return self._finish(out, rec)
             self._finish_walk(now)
         raw = {"obecnosc": dev > T_PRESENCE_DEV or af >= T_PRESENCE_ACTIVE or er4 >= T_PRESENCE_ENERGY,
@@ -594,10 +629,17 @@ class Engine:
                "wiele_osob": er6 >= self.t_multi}
         # więcej niż 1 osoba bez ruchu: wszystkie łącza wyraźnie zaburzone (tylko z kalibracji z osobą)
         # (osobne potwierdzanie: pojedyncze sekundy nie mogą podtrzymywać flagi przez jej 10-sekundowe wygaszanie)
-        static_multi = self.deb_static.update(self.t_static is not None and dev_min is not None and not raw["ruch"]
-                                              and dev_min >= self.t_static)
+        static_multi = self.deb_static.update(STATIC_MULTI and self.t_static is not None and dev_min is not None
+                                              and not raw["ruch"] and dev_min >= self.t_static)
         raw["wiele_osob"] = raw["wiele_osob"] or static_multi
-        votes = int(er6 >= self.t_wzm_e) + int((speed50 or 0) >= self.t_wzm_v) + int(rel >= T_WZM_REL)
+        if hi4 is not None and not raw["ruch"]:
+            self.hi_still.append((now, hi4))
+        while self.hi_still and self.hi_still[0][0] < now - HI_FLOOR_S:
+            self.hi_still.popleft()
+        if len(self.hi_still) >= 5:
+            self.hi_floor = float(np.median([h for _, h in self.hi_still]))
+        fast = (hi4 or 0) - max(0.0, self.hi_floor - 1.0)
+        votes = int(er6 >= self.t_wzm_e) + WZM_HI_VOTES * int(fast >= self.t_wzm_h) + int(rel >= T_WZM_REL)
         raw["wzmozony"] = raw["ruch"] and votes >= WZM_VOTES
         # potwierdzone stany (N kolejnych zgodnych sekund)
         st = {k: self.deb[k].update(v) for k, v in raw.items()}
@@ -622,6 +664,7 @@ class Engine:
         out["features"] = {"dev_ratio": _f(dev, 1), "active_fraction": _f(af, 2), "energy_ratio_4s": _f(er4, 2),
                            "energy_ratio_6s": _f(er6, 2), "path_speed_p90": _f(speed, 2), "rel_to_typical_motion": _f(rel, 2),
                            "path_speed_p50": _f(speed50, 2), "dev_min_links": _f(dev_min, 2), "wzm_votes": votes,
+                           "hi_ratio": _f(hi4, 2), "noise": _f(z4, 2), "hi_floor": _f(self.hi_floor, 2),
                            "multi_static": bool(static_multi)}
         for name, rl in ref["links"].items():                      # cechy wszystkich łączy (diagnostyka)
             if name in rec["links"]:
@@ -668,9 +711,10 @@ class Engine:
         out["anomaly_keys"] = sorted(self.anom_active)
 
     def _entries(self, rec, ref, now, out):
-        E, _, T = self._frames(rec, now - 25)
+        E, _, T, _, _, Z = self._frames(rec, now - 25)
         if len(T) < 20:
             return
+        E = np.maximum(E - Z * ref["E"], 0.0)            # bez szumu szerokopasmowego (jak w step)
         b0 = np.floor((T[0]) / BIN_S) * BIN_S
         bins = np.arange(b0, T[-1] - BIN_S / 2, BIN_S)
         act = E > T_ACTIVE_E * ref["E"]
@@ -731,6 +775,9 @@ class Engine:
                 found.append(("rssi_nagla", f"nagła zmiana RSSI o {lp['rssi'] - med:+.0f} dB względem ostatniej minuty"))
         if rec["foreign"] > 0.3:
             found.append(("obcy_nadawcy", f"{100 * rec['foreign']:.0f}% pakietów od obcych nadawców (zakłócenia na kanale)"))
+        if rec.get("z", 0.0) >= T_NOISE_Z and not moving:
+            found.append(("szum_szerokopasmowy", f"szum szerokopasmowy w kanale (~{rec['z'] + 1:.0f}× pustej sali w całym paśmie, "
+                          "bez ruchu) – zakłócenia radiowe albo niestabilny odbiornik; flagi ruchu i wzmożenia mniej pewne"))
         if self.doors and now - self.doors[-1] <= 3 and not moving and not any(
                 r.get("state") == "moving" for r in self.history if r["t"] >= self.doors[-1] - 2):
             found.append(("skok_kanalu", f"skokowa zmiana kanału bez ruchu ({datetime.fromtimestamp(self.doors[-1]).strftime('%H:%M:%S')}) – drzwi? przestawienie?"))

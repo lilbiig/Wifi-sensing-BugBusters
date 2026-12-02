@@ -57,7 +57,8 @@ Co sekundę, dla łącza głównego (`Engine._record`):
 6. Dla każdej ramki (co 0,1 s):
    - **energia ruchu** `E` = suma mocy w paśmie ≥ 1 Hz,
    - **f85** = częstotliwość, poniżej której leży 85% energii pasma,
-   - **prędkość zmiany ścieżki** = `f85 · λ`, gdzie `λ = c / 2,472 GHz ≈ 12,1 cm`.
+   - **prędkość zmiany ścieżki** = `f85 · λ`, gdzie `λ = c / 2,472 GHz ≈ 12,1 cm` (tylko diagnostyka),
+   - **energia górnego pasma** `Eh` = suma mocy w paśmie ≥ 13 Hz (zmiana ścieżki > 1,6 m/s).
 7. Do historii trafiają ramki z przedziału `[t−2 s, t−1 s]`, czyli ~10 na sekundę. Ostatniej sekundy nie bierzemy,
    bo na brzegu okna filtr jest niewiarygodny.
 
@@ -65,17 +66,29 @@ Co sekundę, dla łącza głównego (`Engine._record`):
 
 *Wykres 2. Nagranie dlugie2. U góry spektrogram: w ciszy (pusta sala na początku, siedzenie i leżenie ~84–110 s) widmo jest puste, przy chodzeniu energia
 wypełnia pasmo 1–8 Hz. W środku energia każdej ramki względem pustej sali: w pustej sali ~1×, przy ruchu 10–100×.
-Ramkę uznajemy za **aktywną**, gdy przekracza 4×. Na dole prędkość f85·λ: zwykłe chodzenie daje 0,5–1,5 m/s, a w okresach
-wzmożonego ruchu (pomarańczowe tło) więcej ramek ma wyższe wartości. Silnik używa mediany z 4 s (przerywana linia: próg
-bez kalibracji z osobą). Pojedyncze ramki zwykłego chodu też dochodzą do 1,5 m/s, więc prędkość jest tylko jedną z trzech cech.*
+Ramkę uznajemy za **aktywną**, gdy przekracza 4×. Na dole energia górnego pasma (≥ 13 Hz) względem pustej sali: przy
+zwykłym chodzeniu 1–3×, w okresach wzmożonego ruchu (pomarańczowe tło) więcej, bo szybkie ruchy rąk i ciała dają
+wysokie częstotliwości Dopplera. Silnik używa mediany z 4 s (przerywana linia: próg bez kalibracji z osobą).*
+
+**Szum szerokopasmowy.** Zakłócenia radiowe albo niestabilny odbiornik podnoszą widmo Dopplera **równo w całym paśmie**
+(w próbie 12 m z 2 grudnia: 5–15× pustej sali od 1 do 20 Hz, przy stojących osobach, włączane i wyłączane skokowo).
+Człowiek daje widmo opadające z częstotliwością (przy 1,25 Hz 14–72×, przy 20 Hz ~1×). Bez korekty stojąca osoba
+dawała „ktoś idzie” w 94% sekund. Dlatego szacujemy poziom szumu jako tę część nadwyżki górnego pasma, której ruch człowieka nie tłumaczy:
+`n = max(0, (hi − 1) − 0,2·(lo − 1)) / 0,8`, gdzie `hi` i `lo` to mediany z 4 s energii pasma ≥ 13 Hz i 1–6,5 Hz
+względem pustej sali (u człowieka nadwyżka górnego pasma to ≤ ~0,1 nadwyżki pasma chodu, przy szumie obie są równe).
+`n` odejmujemy od energii każdej ramki przed liczeniem `af`, `er4` i `er6`, a przy szumie bez ruchu zgłaszamy anomalię
+`szum_szerokopasmowy`. Odejmowanie całej nadwyżki górnego pasma też usuwało szum, ale zaniżało energię kilku idących
+osób (1605: „więcej niż 1” 0,69 → 0,48).
 
 Z ramek liczymy cechy decyzji (`Engine.step`):
 
 | cecha | definicja | okno |
 |---|---|---|
-| `active_fraction` (af) | udział ramek z `E > 4 × E_pustej` | 4 s |
-| `energy_ratio_4s` (er4) | mediana `E / E_pustej` | 4 s |
-| `energy_ratio_6s` (er6) | mediana `E / E_pustej` | 6 s |
+| `hi_ratio` | mediana `Eh / Eh_pustej` (szybkie składowe) | 4 s |
+| `noise` (n) | szum szerokopasmowy z `hi_ratio` i energii pasma 1–6,5 Hz (wyżej) | 4 s / 6 s |
+| `active_fraction` (af) | udział ramek z `E / E_pustej − n > 4` | 4 s |
+| `energy_ratio_4s` (er4) | mediana `E / E_pustej − n` | 4 s |
+| `energy_ratio_6s` (er6) | mediana `E / E_pustej − n` | 6 s |
 | `path_speed_p90` | 90. percentyl `f85·λ` z ramek aktywnych (gdy jest ich ≥ 3) | 4 s |
 | `rel_to_typical_motion` | `er4` / mediana `er4` z sekund ruchu w historii 5 min (gdy jest ich ≥ 20) | 5 min |
 
@@ -135,10 +148,11 @@ Surowe wyniki w każdej sekundzie:
 obecność   = dev > 6  lub  af ≥ 0,15  lub  er4 ≥ 1,6
 ruch       = af ≥ 0,30
 wiele_osób = er6 ≥ T_multi                  (domyślnie 5,2; z kalibracji z osobą: 1,1 × p90 energii chodu jednej osoby)
-             lub  bez_ruchu*                (nie ruch i dev_min ≥ 2 × mediana dev_min z chodu w kalibracji; tylko po kalibracji)
-wzmożony   = ruch  i  co najmniej 2 z 3:  er6 ≥ 1,5 × T_multi
-                                          prędkość (mediana z 4 s) ≥ prędkość chodu z kalibracji + 0,15 m/s  (bez kalibracji 0,85)
-                                          rel ≥ 2
+             [lub bez_ruchu*: dev_min ≥ 2 × mediana z chodu – wyłączone, STATIC_MULTI = False]
+wzmożony   = ruch  i  głosy ≥ 2:  szybkie = hi_ratio − (hi_bez_ruchu − 1) ≥ 1,2 × hi_ratio chodu z kalibracji  → 2 głosy
+                                                                             (bez kalibracji ≥ 3)
+                                  er6 ≥ 1,5 × T_multi                                                   → 1 głos
+                                  rel ≥ 2                                                               → 1 głos
 ```
 
 Flagi po potwierdzaniu (punkt 7):
@@ -179,7 +193,12 @@ Jak dobrano progi:
   Na nagraniu `pokaz` (jedna osoba, sala `lezaki`) fałszywe „więcej niż 1 osoba” spadło z 36/36 do 0/36 sekund po
   kalibracji, a fałszywy „wzmożony ruch” z 8 do 0.
 
-- **Więcej niż 1 osoba bez ruchu.** Energia Dopplera nie widzi stojących ludzi, więc gdy wszyscy się zatrzymają,
+- **Więcej niż 1 osoba bez ruchu – wyłączone.** Opis poniżej dotyczy reguły, która działała na dlugie2, 1605 i ~4 m,
+  ale na trzech próbach w jednej sali z 2 grudnia (12 / 9 / 5 m) jedna stojąca osoba zaburzała oba łącza tak samo jak
+  dwie (AUC `dev_min_links` 0,30 / – / 0,23; fałszywe „więcej niż 1” przy jednej stojącej osobie w 24% i 65% sekund przy
+  9 i 5 m). Przy krótkich, bliskich łączach jedna osoba jest blisko obu. Kod zostaje (`STATIC_MULTI = True` włącza);
+  przy długich, rozstawionych łączach z siedzącymi osobami (1605) reguła pomagała: „więcej niż 1” 0,50 → 0,71.
+  Energia Dopplera nie widzi stojących ludzi, więc gdy wszyscy się zatrzymają,
   sama energia mówi „jedna osoba albo nikt nie idzie”. Z cech statycznych najspójniej działa **zmiana profilu na najmniej
   zaburzonym łączu** (`dev_min_links`): jedna nieruchoma osoba zaburza głównie łącze, przy którym jest, a kilka osób
   rozproszonych po sali zaburza wszystkie łącza. AUC dla 1 osoby i kilku osób bez ruchu (1 = idealny podział, 0,5 = losowy):
@@ -196,7 +215,26 @@ Jak dobrano progi:
   potwierdzanie (3 s), zanim trafi do flagi. Trafność „więcej niż 1 osoba” w sekundach bez ruchu: 1605 50% → 84%,
   ~4 m 72% → 85% (symulacja na historii z testu na żywo), dlugie2 bez zmiany (tylko 8 + 8 takich sekund). Ograniczenie: przy
   dwóch łączach jedna osoba stojąca między nimi też zaburza oba, więc to „prawdopodobnie więcej niż 1”, a nie liczenie.
-- **Wzmożony ruch: 2 z 3 cech.** Dawniej wystarczała jedna cecha (energia ≥ 10× **albo** prędkość p90 ≥ 1,8 m/s **albo**
+- **Wzmożony ruch: szybkie składowe (od 2 grudnia).** Na próbach 12 / 9 / 5 m energia i jej wzrost względem typowego
+  ruchu nie odróżniały wzmożonego ruchu od chodu (AUC 0,1–0,75, w różnych próbach odwrotnie), a prędkość f85·λ przy
+  wzmożeniu wręcz spadała (energię dominuje pasmo 1–3 Hz). We wszystkich pięciu epizodach rosła natomiast energia
+  górnego pasma ≥ 13 Hz – 2–5 s po początku, z ~1× do 3–10× – i opadała 2–4 s po końcu. Względem chodu jednej osoby
+  z kalibracji: chód ~1×, wzmożenie 2–3× (AUC 1,00 przy 9 i 5 m; dlugie2 0,96). Głos „szybkie składowe” waży 2, więc
+  wystarcza sam; od `hi_ratio` odejmujemy poziom z sekund bez ruchu z ostatnich 2 min, żeby stały szum (próba 12 m)
+  nie był wzmożeniem. Symulacja na pięciu nagraniach (wykrycie wszystkich prawdziwych epizodów w każdym wariancie
+  poza ostatnim):
+
+  | próg (× chód z kalibracji), potwierdzanie | trafność średnio | fałszywe epizody (5 nagrań) |
+  |---|---|---|
+  | 1,2×, 3 s | 0,93 | 20 |
+  | 1,2×, 4 s | 0,89 | 15 |
+  | **1,2×, 5 s** | 0,85 | **8** |
+  | 1,5×, 3 s | 0,85 (9 m: 0,59) | 12 |
+
+  Szybkie składowe rosną też z liczbą idących osób (kilka osób spokojnie = więcej energii w każdym paśmie), stąd
+  ostrożne potwierdzanie 5 s. Udział górnego pasma w energii („nachylenie widma”, niezależny od liczby osób) rozdzielał
+  słabiej (AUC 0,88–0,99).
+- **Wzmożony ruch: 2 z 3 cech (do 2 grudnia).** Dawniej wystarczała jedna cecha (energia ≥ 10× **albo** prędkość p90 ≥ 1,8 m/s **albo**
   rel ≥ 2,5). Energia rośnie jednak z liczbą osób, więc kilka osób idących spokojnie dawało alarm. Teraz alarm wymaga
   zgody dwóch z trzech cech: energii ≥ 1,5 × próg „więcej niż 1”, mediany prędkości ≥ chód z kalibracji + 0,15 m/s
   i energii ≥ 2× typowego ruchu z 5 min. Na tych samych danych (dlugie2 i 1605 przez silnik, ~4 m w symulacji):
@@ -230,13 +268,15 @@ Wartości są w [`debounce.json`](../debounce.json):
 | obecność | 2 s | 6 s | nieruchoma osoba daje krótkie przerwy w obecności; wyłączenie musi być ostrożne |
 | ruch | 2 s | 2 s | ruch ma wyraźny sygnał |
 | więcej osób | 3 s | 10 s | energia kilku osób faluje (ktoś przystaje); 10 s usuwa migotanie |
-| wzmożony ruch | 3 s | 2 s | włączenie ostrożne, bo krótki zryw to jeszcze nie bieg |
-| więcej osób bez ruchu (cecha) | 3 s | 3 s | osobno, zanim trafi do „więcej osób”: pojedyncze sekundy nie mogą podtrzymywać 10-sekundowego wygaszania |
+| wzmożony ruch | 5 s | 2 s | włączenie ostrożne, bo krótki zryw to jeszcze nie bieg (cecha „szybkie składowe” jest czuła) |
+| więcej osób bez ruchu (cecha) | 3 s | 3 s | osobno, zanim trafi do „więcej osób” (cecha wyłączona, `STATIC_MULTI`) |
 | anomalia | 3 s | 6 s | poza zdarzeniami jednorazowymi (skok kanału, zmiana otoczenia, brak pakietów), które działają od razu |
 
 Reguła doboru: N = najdłuższy chwilowy błąd w krótkich nagraniach z etykietami + 1. Następnie korekta na długich nagraniach
 z osią czasu: `wiele_osob.off` z 2 na 10 i `wzmozony.on` z 2 na 4, a po zmianie reguły wzmożonego ruchu na „2 z 3”
-z 4 na 3 (krótsze, zgodne zrywy muszą wystarczyć, bo zgoda dwóch cech jest rzadsza niż jednej).
+z 4 na 3 (krótsze, zgodne zrywy muszą wystarczyć, bo zgoda dwóch cech jest rzadsza niż jednej). Po zmianie na cechę
+„szybkie składowe” `wzmozony.on` z 3 na 5: na pięciu nagraniach z osią czasu fałszywe epizody 20 → 8, wszystkie
+prawdziwe nadal wykryte (alarm zaczyna się ~8 s po początku epizodu).
 
 ![Potwierdzanie](img/07_potwierdzanie.png)
 

@@ -151,14 +151,14 @@ Obsługiwane są formaty CSV z `esp.sh record` (stary i nowy) oraz `esp.sh captu
 | flaga | warunek (względem pustej sali) |
 |---|---|
 | ktoś jest / nikogo nie ma | statyczny profil kanału zmieniony > 6× szumu albo ruch (energia ≥ 1.6×, aktywne ramki ≥ 15%) |
-| ktoś idzie | ≥ 30% ramek Dopplera aktywnych w ostatnich 4 s |
-| więcej niż jedna osoba | mediana energii ruchu z 6 s ≥ 5.2× (po kalibracji z osobą: 1.1 × p90 energii jej chodu); **bez ruchu** (tylko po kalibracji z osobą): zmiana profilu na każdym łączu ≥ 2 × typowa zmiana przy chodzie jednej osoby przez ≥ 3 s |
+| ktoś idzie | ≥ 30% ramek Dopplera aktywnych w ostatnich 4 s (energia po odjęciu szumu szerokopasmowego) |
+| więcej niż jedna osoba | mediana energii ruchu z 6 s ≥ 5.2× (po kalibracji z osobą: 1.1 × p90 energii jej chodu). Tylko w ruchu: wykrywanie stojących osób jest wyłączone (`STATIC_MULTI`), bo jedna stojąca osoba dawała to samo co dwie |
 | idzie więcej niż jedna osoba | obie powyższe |
-| wzmożony ruch | ktoś idzie i co najmniej **2 z 3**: energia ≥ 1.5 × próg „więcej niż 1”, mediana prędkości zmiany ścieżki ≥ chód 1 osoby + 0.15 m/s (bez kalibracji 0.85 m/s), energia ≥ 2× typowego ruchu z ostatnich 5 min |
+| wzmożony ruch | ktoś idzie i **szybkie składowe** (energia Dopplera ≥ 13 Hz ponad poziom bez ruchu) ≥ 1.2 × chód 1 osoby z kalibracji (bez kalibracji 3× pustej sali) **albo** naraz: energia ≥ 1.5 × próg „więcej niż 1” i ≥ 2× typowego ruchu z 5 min |
 | zdarzenie: weszła jedna osoba / weszło więcej | do **pustej** sali: ≥ 1.5 s ciszy, potem ≥ 3 s ruchu |
 | zdarzenie: wszyscy wyszli | obecność zgasła w ciągu 20 s od ostatniego ruchu |
 | zdarzenie: ruch po bezruchu | inne przejście z bezruchu w ruch (wstanie, wejście albo wyjście przy osobach w sali) |
-| anomalie | spadek lub brak pakietów, RSSI ±3 dB, obcy nadawcy, skok kanału bez ruchu (drzwi?), duża trwała zmiana kanału, ruch widoczny tylko na drugim łączu, zmiana otoczenia |
+| anomalie | spadek lub brak pakietów, RSSI ±3 dB, obcy nadawcy, szum szerokopasmowy (zakłócenia – flagi ruchu mniej pewne), skok kanału bez ruchu (drzwi?), duża trwała zmiana kanału, ruch widoczny tylko na drugim łączu, zmiana otoczenia |
 
 **Potwierdzanie.** Flaga zmienia się dopiero wtedy, gdy surowy wynik utrzyma się przez N kolejnych sekund
 (`debounce.json`): obecność 2/6 (włącz/wyłącz), ruch 2/2, więcej osób 3/10, wzmożony ruch 3/2, anomalie 3/6, cecha „więcej niż 1 bez ruchu” 3/3.
@@ -182,15 +182,22 @@ z trafnych sekund przy włączonej i wyłączonej flagi:
 
 | flaga | sala pusta przy starcie (dlugie2) | ktoś w sali przy starcie (1605) |
 |---|---|---|
-| ktoś jest | 100% | 50% |
+| ktoś jest | 100% | 57% |
 | ktoś idzie | 100% | 100% |
-| więcej niż jedna osoba | 81% | 75% |
-| wzmożony ruch | 83% | 98% |
+| więcej niż jedna osoba | 81% | 70% |
+| wzmożony ruch | 66% | 99% |
+
+Oba nagrania są oceniane bez kalibracji z osobą. Trzy próby z 2 grudnia w jednej sali (nadajnik ~12 / 9 / 5 m od
+odbiorników, z kalibracją z osobą): ktoś idzie 85 / 87 / 92%, więcej niż jedna osoba 70 / 80 / 54%, wzmożony ruch
+96 / 83 / 67% (wszystkie 5 epizodów wykryte, 2 fałszywe ostrzeżenia – w próbie 12 m z zakłóceniami radiowymi);
+szczegóły w [docs/walidacja.md](docs/walidacja.md).
 
 * Przy osobach w sali **kierunku (wejście czy wyjście) nie da się ustalić z 2 łączy**. Dlatego takie zdarzenie
   ma nazwę „ruch po bezruchu”.
-* **Liczba osób opiera się głównie na ruchu.** Bez ruchu (tylko po kalibracji z osobą) pomaga zmiana profilu na każdym
-  łączu, ale przy dwóch łączach to „prawdopodobnie więcej niż 1”, a nie liczenie: jedna osoba między łączami zaburza oba.
+* **Liczba osób opiera się wyłącznie na ruchu.** Stojących osób energia nie widzi, a zmiana profilu przy krótkich łączach
+  jest dla jednej i dwóch osób taka sama, więc reguła „bez ruchu” jest wyłączona (`STATIC_MULTI` w `rt_engine.py`).
+  Przy łączu ~5 m jedna osoba blisko płytek daje tyle energii co dwie. To „prawdopodobnie więcej niż 1” do sprawdzenia
+  kamerą, a nie liczenie.
 * **Bez kalibracji na pustej sali obecność bywa błędna przez całą sesję.**
 
 ## Pliki

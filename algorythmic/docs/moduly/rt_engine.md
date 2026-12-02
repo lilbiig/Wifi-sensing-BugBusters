@@ -82,14 +82,15 @@ stateDiagram-v2
    wyznacza podstawę („spójna większość”) i zapisuje ją do `baseline_out`.
 3. **Kalibracja z osobą** (`walk_s > 0`): silnik stoi w trybie `kalibracja: czekam na osobę kalibrującą…` (bez flag
    i alarmów; rekordy dostają stan `kalibracja_osoba`, więc nie wchodzą do podstawy), aż ktoś wywoła `walk_continue()`.
-   Potem przez `walk_s` s zbiera z sekund, w których osoba faktycznie idzie (`af ≥ 0,30`): `er6`, medianę prędkości
-   (`path_speed_p50`) i zmianę profilu najmniej zaburzonego łącza (`dev_min_links`). Z co najmniej `WALK_MIN_S` = 8 takich sekund:
+   Potem przez `walk_s` s zbiera z sekund, w których osoba faktycznie idzie (`af ≥ 0,30`): `er6`, energię górnego pasma
+   (`hi_ratio`, szybkie składowe) i zmianę profilu najmniej zaburzonego łącza (`dev_min_links`). Z co najmniej
+   `WALK_MIN_S` = 8 takich sekund:
    - `t_multi = 1,1 × p90(er6)` (w zakresie 2,5–40);
-   - `t_wzm_e = 1,5 × t_multi`, `t_wzm_v = mediana prędkości + 0,15 m/s`;
-   - `t_static = 2 × mediana(dev_min_links)`: próg „więcej niż 1 osoba” bez ruchu.
+   - `t_wzm_e = 1,5 × t_multi`, `t_wzm_h = 1,2 × mediana(hi_ratio)`;
+   - `t_static = 2 × mediana(dev_min_links)` – tylko gdy `STATIC_MULTI = True` (domyślnie wyłączone, patrz Stałe).
 
    Progi trafiają do `baseline_out` (klucz `progi`) i wracają przy `--baseline`. Za mało chodu: zostają progi domyślne
-   (5,2; 7,8; 0,85 m/s; bez progu statycznego).
+   (5,2; 7,8; szybkie składowe 3× pustej sali).
 4. **Wykrywanie**: co sekundę `_record` → `reference` → cechy → surowe wyniki → `Debounce` → flagi → `_entries` → `_anomalies`.
 
 ### Wynik `step`
@@ -106,6 +107,10 @@ stateDiagram-v2
   "raw": {"obecnosc": True, "ruch": True, "wiele_osob": False, "wzmozony": False},   # przed potwierdzaniem
   "features": {"dev_ratio": 42.1, "active_fraction": 0.68, "energy_ratio_4s": 9.3, "energy_ratio_6s": 7.9,
                "path_speed_p90": 1.21, "rel_to_typical_motion": 0,
+               "hi_ratio": 1.4,          # energia pasma ≥ 13 Hz / pusta sala (szybkie składowe, mediana 4 s)
+               "noise": 0.0,             # szum szerokopasmowy odjęty od energii ruchu (× pustej sali, patrz NOISE_ALPHA)
+               "hi_floor": 1.0,          # poziom hi_ratio w sekundach bez ruchu z ostatnich 2 min
+               "wzm_votes": 0,
                "dev1s_STA→RX1": 40.3, "mi_STA→RX1": 2.1, "rssi_STA→RX1": -1.0, …},   # diagnostyka per łącze
   "events": [{"t": 1764604676.5, "event": "weszla_jedna_osoba", "energy_after": 4.1, "doors": [], "from_empty": True}],
   "anomalies": ["RSSI STA→RX1 zmienione o +4 dB względem podstawy (zasłonięcie / ktoś przy antenie)"],
@@ -125,7 +130,10 @@ Zdarzenia (`event`): `weszla_jedna_osoba`, `weszlo_wiecej_niz_jedna` (z `update:
 |---|---|
 | `t` | czas decyzji |
 | `links[nazwa]` | `prof` (profil amplitudy, 51–52 liczby), `mi` (zmienność względna), `n` (pakietów/s), `rssi` |
-| `E`, `f85`, `ft` | energia, f85 i czas ramek Dopplera z `[t−2, t−1]` (~10 ramek) |
+| `E`, `f85`, `ft` | energia (pasmo ≥ 1 Hz), f85 i czas ramek Dopplera z `[t−2, t−1]` (~10 ramek) |
+| `Eh` | energia ramek w górnym paśmie (≥ `BAND_HI` = 13 Hz) |
+| `El` | energia ramek w paśmie chodu (`BAND_LO` = 1–6,5 Hz) |
+| `z` | szum szerokopasmowy odjęty w tej sekundzie (`n`, × pustej sali) |
 | `d`, `dt` | wskaźnik skokowej zmiany profilu co 0,1 s |
 | `foreign` | udział pakietów od obcych nadawców w ostatnich 5 s |
 | `state` | `moving`, `present`, `empty` (pewnie pusto), `uncertain` albo `None` (kalibracja/brak danych) |
@@ -150,9 +158,14 @@ Zdarzenia (`event`): `weszla_jedna_osoba`, `weszlo_wiecej_niz_jedna` (z `update:
 | `T_ACTIVE_E` | 4,0 | ramka aktywna, gdy energia > 4× podstawy |
 | `T_MOVING_ACTIVE` | 0,30 | udział aktywnych ramek → ktoś idzie |
 | `T_MULTI_ENERGY` | 5,2 | mediana energii 6 s / podstawa → więcej niż jedna osoba |
-| `WZM_E_K`, `WZM_V_MARGIN`, `T_WZM_REL`, `WZM_VOTES` | 1,5; 0,15 m/s; 2,0; 2 | wzmożony ruch = ktoś idzie i ≥ 2 z 3: energia ≥ 1,5 × `t_multi`, mediana prędkości ≥ chód + 0,15 m/s, energia ≥ 2× typowego ruchu |
-| `WALK_V50` | 0,70 m/s | typowa mediana prędkości chodu, gdy nie było kalibracji z osobą |
-| `T_STATIC_K` | 2,0 | więcej niż 1 osoba bez ruchu: `dev_min_links` ≥ 2 × mediana z chodu w kalibracji |
+| `BAND_HI`, `BAND_LO` | 13 Hz; 1–6,5 Hz | górne pasmo Dopplera (> 1,6 m/s zmiany ścieżki: szybkie ruchy i szum szerokopasmowy) i pasmo chodu |
+| `NOISE_ALPHA` | 0,2 | szum szerokopasmowy `n = max(0, (hi−1) − 0,2·(lo−1)) / 0,8` (× pustej sali) jest odejmowany od energii ruchu i ramek aktywnych: szum podnosi całe widmo równo, chód głównie 1–6 Hz |
+| `WZM_E_K`, `T_WZM_REL` | 1,5; 2,0 | głosy wzmożenia: energia ≥ 1,5 × `t_multi`; energia ≥ 2× typowego ruchu z 5 min (po 1 głosie) |
+| `WZM_HI_K`, `T_WZM_HI`, `WZM_HI_VOTES` | 1,2; 3,0; 2 | głos „szybkie składowe”: `hi_ratio` ponad poziom bez ruchu ≥ 1,2 × chód z kalibracji (bez kalibracji ≥ 3×); waży 2 głosy |
+| `WZM_VOTES` | 2 | wzmożony ruch = ktoś idzie i suma głosów ≥ 2 |
+| `HI_FLOOR_S` | 120 s | z ilu sekund bez ruchu liczony jest poziom `hi_floor` (stały szum nie jest wzmożeniem) |
+| `T_NOISE_Z` | 2,0 | anomalia `szum_szerokopasmowy`: `hi_ratio` ≥ 3, gdy nikt się nie rusza |
+| `STATIC_MULTI`, `T_STATIC_K` | `False`; 2,0 | „więcej niż 1 osoba” bez ruchu (`dev_min_links` ≥ 2 × mediana z chodu) – wyłączone: na próbach 9 i 5 m jedna stojąca osoba dawała to samo co dwie |
 | `WALK_Q`, `WALK_K`, `WALK_MIN_S` | 90, 1,1, 8 | kalibracja z osobą: `t_multi = 1,1 × p90` energii z ≥ 8 s chodu |
 | `T_DOOR` | 10,0 | skok kanału > 10× p99 podstawy |
 | `HIST_S`, `HOP_S`, `BUF_S` | 300, 1, 15 s | historia, krok decyzji, bufor surowych pakietów |
